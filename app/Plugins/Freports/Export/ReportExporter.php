@@ -31,6 +31,7 @@ class ReportExporter
         $definition = $report->definition;
         $columns = $definition['columns'];
         $groupBy = $definition['group_by'] ?? null;
+        $totalFields = $definition['totals'] ?? [];
 
         // Exports include the group field as the first column so rows stay meaningful
         if ($groupBy && ! in_array($groupBy, $columns, true)) {
@@ -39,20 +40,12 @@ class ReportExporter
 
         $query = $this->builder->build($source, $definition);
 
-        // Chunked iteration needs a stable order
-        if (empty($definition['sorts'])) {
-            $query->orderBy($query->getModel()->getQualifiedKeyName());
-        }
-
-        $totals = [];
-
-        foreach ($definition['totals'] ?? [] as $field) {
-            $totals[$field] = (clone $query)->reorder()->sum($this->builder->qualify($query, $source, $field));
-        }
+        // Chunked iteration needs a stable order (the builder already orders by the group first)
+        $query->orderBy($query->getModel()->getQualifiedKeyName());
 
         $filename = str($report->name)->slug().'-'.now()->format('Y-m-d').'.'.$format;
 
-        return response()->streamDownload(function () use ($format, $query, $columns, $source, $totals): void {
+        return response()->streamDownload(function () use ($format, $query, $columns, $source, $groupBy, $totalFields): void {
             $writer = $this->makeWriter($format);
             $writer->openToFile('php://output');
 
@@ -61,7 +54,27 @@ class ReportExporter
                 $columns,
             )));
 
+            $groupAlias = $groupBy ? ReportQueryBuilder::alias($groupBy) : null;
+            $currentGroup = null;
+            $groupCount = 0;
+            $groupSums = array_fill_keys($totalFields, 0);
+            $grandCount = 0;
+            $grandSums = array_fill_keys($totalFields, 0);
+
             foreach ($query->lazy(1000) as $model) {
+                if ($groupAlias !== null) {
+                    $group = (string) $model->getAttribute($groupAlias);
+
+                    // Group changed: close off the previous group with its summary row
+                    if ($groupCount > 0 && $group !== $currentGroup) {
+                        $writer->addRow($this->summaryRow($columns, $this->groupLabel($currentGroup), $groupCount, $groupSums));
+                        $groupCount = 0;
+                        $groupSums = array_fill_keys($totalFields, 0);
+                    }
+
+                    $currentGroup = $group;
+                }
+
                 $writer->addRow(Row::fromValues(array_map(
                     fn (string $name): mixed => $this->formatValue(
                         $model->getAttribute(ReportQueryBuilder::alias($name)),
@@ -69,18 +82,54 @@ class ReportExporter
                     ),
                     $columns,
                 )));
+
+                $groupCount++;
+                $grandCount++;
+
+                foreach ($totalFields as $field) {
+                    $value = (float) $model->getAttribute(ReportQueryBuilder::alias($field));
+                    $groupSums[$field] += $value;
+                    $grandSums[$field] += $value;
+                }
             }
 
-            if ($totals !== []) {
-                $writer->addRow(Row::fromValues(array_map(
-                    fn (string $name, int $index): mixed => $totals[$name] ?? ($index === 0 ? 'Total' : ''),
-                    $columns,
-                    array_keys($columns),
-                )));
+            // Summary for the last group
+            if ($groupAlias !== null && $groupCount > 0) {
+                $writer->addRow($this->summaryRow($columns, $this->groupLabel($currentGroup), $groupCount, $groupSums));
+            }
+
+            // Grand total row
+            if ($groupAlias !== null || $totalFields !== []) {
+                $writer->addRow($this->summaryRow($columns, 'Total', $grandCount, $grandSums));
             }
 
             $writer->close();
         }, $filename);
+    }
+
+    /**
+     * A summary line: "<label>: <n> records" in the first cell, sums under their columns.
+     *
+     * @param  array<string, float>  $sums
+     */
+    protected function summaryRow(array $columns, string $label, int $count, array $sums): Row
+    {
+        $values = [];
+
+        foreach (array_values($columns) as $index => $name) {
+            $values[] = match (true) {
+                array_key_exists($name, $sums) => $sums[$name],
+                $index === 0 => $label.': '.$count.' '.str('record')->plural($count),
+                default => '',
+            };
+        }
+
+        return Row::fromValues($values);
+    }
+
+    protected function groupLabel(?string $group): string
+    {
+        return ($group === null || $group === '') ? '(empty)' : $group;
     }
 
     protected function makeWriter(string $format): WriterInterface

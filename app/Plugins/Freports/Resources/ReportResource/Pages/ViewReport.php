@@ -13,7 +13,6 @@ use Filament\Resources\Pages\Page;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\Column;
 use Filament\Tables\Columns\IconColumn;
-use Filament\Tables\Columns\Summarizers\Count;
 use Filament\Tables\Columns\Summarizers\Sum;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Concerns\InteractsWithTable;
@@ -22,6 +21,7 @@ use Filament\Tables\Grouping\Group;
 use Filament\Tables\Table;
 use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class ViewReport extends Page implements HasTable
@@ -50,15 +50,10 @@ class ViewReport extends Page implements HasTable
         $totals = $definition['totals'] ?? [];
         $groupBy = $definition['group_by'] ?? null;
 
-        $columns = [];
-
-        foreach (array_values($definition['columns']) as $index => $name) {
-            $columns[] = $this->makeColumn(
-                $source['fields'][$name],
-                withTotal: in_array($name, $totals, true),
-                withCount: $groupBy !== null && $index === 0,
-            );
-        }
+        $columns = array_map(
+            fn (string $name): Column => $this->makeColumn($source['fields'][$name], in_array($name, $totals, true)),
+            $definition['columns'],
+        );
 
         $table = $table
             ->query(fn (): Builder => $this->buildQuery($source, $definition))
@@ -68,7 +63,7 @@ class ViewReport extends Page implements HasTable
 
         if ($groupBy) {
             $table
-                ->defaultGroup($this->makeGroup($source, $groupBy))
+                ->defaultGroup($this->makeGroup($source, $groupBy, $this->groupCounts($source, $definition, $groupBy)))
                 ->groupingSettingsHidden();
         }
 
@@ -89,21 +84,48 @@ class ViewReport extends Page implements HasTable
         return $query;
     }
 
-    protected function makeGroup(array $source, string $field): Group
+    /**
+     * Row count per group value, in one query.
+     *
+     * @return array<string, int>
+     */
+    protected function groupCounts(array $source, array $definition, string $groupBy): array
+    {
+        $column = ReportQueryBuilder::columnFor($source, $groupBy);
+
+        return app(ReportQueryBuilder::class)
+            ->build($source, $definition)
+            ->reorder()
+            ->toBase()
+            ->select($column.' as group_key')
+            ->selectRaw('count(*) as aggregate')
+            ->groupBy($column)
+            ->pluck('aggregate', 'group_key')
+            ->map(fn ($count): int => (int) $count)
+            ->all();
+    }
+
+    protected function makeGroup(array $source, string $field, array $counts): Group
     {
         $column = ReportQueryBuilder::columnFor($source, $field);
+        $alias = ReportQueryBuilder::alias($field);
 
-        return Group::make(ReportQueryBuilder::alias($field))
+        return Group::make($alias)
             ->label($source['fields'][$field]['label'])
             // The query builder already orders by the group field
             ->orderQueryUsing(fn (Builder $query): Builder => $query)
             ->scopeQueryByKeyUsing(fn (Builder $query, ?string $key): Builder => $key === null
                 ? $query->whereNull($column)
                 : $query->where($column, $key))
+            ->getDescriptionFromRecordUsing(function (Model $record) use ($counts, $alias): string {
+                $count = $counts[(string) $record->getAttribute($alias)] ?? 0;
+
+                return $count.' '.str('record')->plural($count);
+            })
             ->collapsible();
     }
 
-    protected function makeColumn(array $field, bool $withTotal, bool $withCount): Column
+    protected function makeColumn(array $field, bool $withTotal): Column
     {
         $name = ReportQueryBuilder::alias($field['name']);
 
@@ -121,18 +143,8 @@ class ViewReport extends Page implements HasTable
             };
         }
 
-        $summarizers = [];
-
-        if ($withCount) {
-            $summarizers[] = Count::make()->label('Count');
-        }
-
         if ($withTotal && $field['type'] === 'number') {
-            $summarizers[] = Sum::make()->label('Total');
-        }
-
-        if ($summarizers !== []) {
-            $column->summarize($summarizers);
+            $column->summarize(Sum::make()->label('Total'));
         }
 
         return $column;

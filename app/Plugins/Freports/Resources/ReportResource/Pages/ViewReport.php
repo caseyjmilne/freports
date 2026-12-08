@@ -55,6 +55,11 @@ class ViewReport extends Page implements HasTable
         $source = ReportResource::sources()[$this->record->source] ?? abort(404, 'Report source no longer exists.');
         $definition = $this->record->definition;
 
+        // The view shows a message instead of the table
+        if ($this->getUnavailableFields() !== []) {
+            return $table->records(fn (): array => [])->columns([])->paginated(false);
+        }
+
         if (($definition['type'] ?? 'table') === 'summary') {
             return $this->summaryTable($table, $source, $definition);
         }
@@ -80,6 +85,37 @@ class ViewReport extends Page implements HasTable
         }
 
         return $table;
+    }
+
+    /**
+     * Fields the report uses that the user can't access, e.g. a related model
+     * whose resource they can't view. The report can't run while any remain.
+     *
+     * @return list<string>
+     */
+    public function getUnavailableFields(): array
+    {
+        return once(function (): array {
+            $fields = ReportResource::sources()[$this->record->source]['fields'] ?? [];
+            $definition = $this->record->definition;
+
+            $used = [
+                ...$definition['columns'] ?? [],
+                ...$definition['totals'] ?? [],
+                $definition['group_by'] ?? null,
+                ...array_column($definition['sorts'] ?? [], 'field'),
+                ...array_column($definition['dimensions'] ?? [], 'field'),
+                ...array_column($definition['measures'] ?? [], 'field'),
+                ...array_column($definition['filters'] ?? [], 'field'),
+            ];
+
+            return collect($used)
+                ->filter(fn (mixed $field): bool => is_string($field) && $field !== '')
+                ->unique()
+                ->reject(fn (string $field): bool => array_key_exists($field, $fields))
+                ->values()
+                ->all();
+        });
     }
 
     // Summary reports
@@ -236,6 +272,10 @@ class ViewReport extends Page implements HasTable
             return [];
         }
 
+        if ($this->getUnavailableFields() !== []) {
+            return [];
+        }
+
         $source = ReportResource::sources()[$this->record->source] ?? null;
 
         // Nothing chartable (e.g. only min/max of dates): show no chart
@@ -261,7 +301,8 @@ class ViewReport extends Page implements HasTable
             ])
                 ->label('Export')
                 ->icon(Heroicon::OutlinedArrowDownTray)
-                ->button(),
+                ->button()
+                ->visible(fn (): bool => $this->getUnavailableFields() === []),
             EditAction::make(),
         ];
     }

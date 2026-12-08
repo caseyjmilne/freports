@@ -27,6 +27,8 @@ app/Plugins/Freports/
 ├── Query/SummaryBuilder.php      Summary reports: GROUP BY + aggregates
 ├── Query/ReportRunner.php        Runs a table report (paginated rows + totals)
 ├── Export/ReportExporter.php     Streams CSV/XLSX for both report types
+├── Charts/ChartData.php          Summary results → chart labels/datasets (pure, no DB)
+├── Widgets/ReportChartWidget.php Chart above a summary report on the View page
 └── Resources/
     ├── ReportResource.php        Builder form, list table, form ↔ definition mapping
     └── ReportResource/Pages/     List, Create, Edit, View pages

@@ -12,6 +12,7 @@ use App\Plugins\Freports\Resources\ReportResource\Pages\EditReport;
 use App\Plugins\Freports\Resources\ReportResource\Pages\ListReports;
 use App\Plugins\Freports\Resources\ReportResource\Pages\ViewReport;
 use App\Plugins\Freports\Sources\SourceDiscovery;
+use App\Plugins\Freports\Support\ReportDefinition;
 use BackedEnum;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\EditAction;
@@ -81,11 +82,28 @@ class ReportResource extends Resource
                 // Table reports
 
                 Section::make('Columns')->visible($isTable)->schema([
-                    CheckboxList::make('columns')
+                    Repeater::make('columns')
                         ->hiddenLabel()
-                        ->options(fn (Get $get): array => static::fieldOptions($get('source')))
-                        ->required()
-                        ->columns(3),
+                        ->schema([
+                            Select::make('field')
+                                ->options(fn (Get $get): array => static::fieldOptions($get('../../source')))
+                                ->required()
+                                ->distinct()
+                                ->live(),
+                            TextInput::make('label')
+                                ->placeholder(fn (Get $get): ?string => static::fieldOptions($get('../../source'))[$get('field')] ?? null)
+                                ->maxLength(255)
+                                ->live(onBlur: true),
+                        ])
+                        ->columns(2)
+                        ->reorderable()
+                        ->collapsible()
+                        ->itemLabel(fn (array $state, Get $get): ?string => filled($state['label'] ?? null)
+                            ? $state['label']
+                            : (static::fieldOptions($get('source'))[$state['field'] ?? ''] ?? null))
+                        ->minItems(1)
+                        ->defaultItems(1)
+                        ->addActionLabel('Add column'),
                     CheckboxList::make('totals')
                         ->label('Show totals for')
                         ->options(fn (Get $get): array => static::fieldOptions($get('source'), 'number'))
@@ -298,7 +316,15 @@ class ReportResource extends Resource
             'source' => $data['source'],
             'definition' => [
                 'type' => $data['type'] ?? 'table',
-                'columns' => array_values($data['columns'] ?? []),
+                'columns' => collect($data['columns'] ?? [])
+                    ->values()
+                    ->filter(fn (array $column): bool => filled($column['field'] ?? null))
+                    ->map(fn (array $column): array => [
+                        'field' => $column['field'],
+                        'label' => filled($column['label'] ?? null) ? trim($column['label']) : null,
+                    ])
+                    ->values()
+                    ->all(),
                 'totals' => array_values($data['totals'] ?? []),
                 'group_by' => $data['group_by'] ?? null,
                 'dimensions' => collect($data['dimensions'] ?? [])->values()->map(fn (array $dimension): array => [
@@ -339,7 +365,7 @@ class ReportResource extends Resource
         return [
             ...$data,
             'type' => $definition['type'] ?? 'table',
-            'columns' => $definition['columns'] ?? [],
+            'columns' => ReportDefinition::columns($definition),
             'totals' => $definition['totals'] ?? [],
             'group_by' => $definition['group_by'] ?? null,
             'dimensions' => $definition['dimensions'] ?? [],

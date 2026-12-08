@@ -7,6 +7,7 @@ use App\Plugins\Freports\Export\ReportExporter;
 use App\Plugins\Freports\Query\ReportQueryBuilder;
 use App\Plugins\Freports\Query\SummaryBuilder;
 use App\Plugins\Freports\Resources\ReportResource;
+use App\Plugins\Freports\Support\ReportDefinition;
 use App\Plugins\Freports\Widgets\ReportChartWidget;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
@@ -68,8 +69,12 @@ class ViewReport extends Page implements HasTable
         $groupBy = $definition['group_by'] ?? null;
 
         $columns = array_map(
-            fn (string $name): Column => $this->makeColumn($source['fields'][$name], in_array($name, $totals, true)),
-            $definition['columns'],
+            fn (array $column): Column => $this->makeColumn(
+                $source['fields'][$column['field']],
+                ReportDefinition::columnLabel($column, $source),
+                in_array($column['field'], $totals, true),
+            ),
+            ReportDefinition::columns($definition),
         );
 
         $table = $table
@@ -100,7 +105,7 @@ class ViewReport extends Page implements HasTable
             $definition = $this->record->definition;
 
             $used = [
-                ...$definition['columns'] ?? [],
+                ...ReportDefinition::columnFields($definition),
                 ...$definition['totals'] ?? [],
                 $definition['group_by'] ?? null,
                 ...array_column($definition['sorts'] ?? [], 'field'),
@@ -189,7 +194,7 @@ class ViewReport extends Page implements HasTable
         // Filament needs each row's primary key, even when it isn't a report column
         $keyName = $query->getModel()->getKeyName();
 
-        if (! in_array($keyName, $definition['columns'], true)) {
+        if (! in_array($keyName, ReportDefinition::columnFields($definition), true)) {
             $query->addSelect($source['table'].'.'.$keyName);
         }
 
@@ -237,7 +242,7 @@ class ViewReport extends Page implements HasTable
             ->collapsible();
     }
 
-    protected function makeColumn(array $field, bool $withTotal): Column
+    protected function makeColumn(array $field, string $label, bool $withTotal): Column
     {
         $name = ReportQueryBuilder::alias($field['name']);
 
@@ -245,7 +250,7 @@ class ViewReport extends Page implements HasTable
             ? IconColumn::make($name)->boolean()
             : TextColumn::make($name);
 
-        $column->label($field['label']);
+        $column->label($label);
 
         if ($column instanceof TextColumn) {
             match ($field['type']) {

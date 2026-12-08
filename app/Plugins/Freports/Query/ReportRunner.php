@@ -2,6 +2,7 @@
 
 namespace App\Plugins\Freports\Query;
 
+use App\Plugins\Freports\Support\ReportDefinition;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use InvalidArgumentException;
 
@@ -13,7 +14,7 @@ class ReportRunner
 
     /**
      * @param  array{table: string, model: class-string, fields: array<string, array{label: string, type: string}>}  $source
-     * @param  array{columns: list<string>, filters?: array, sorts?: array, totals?: list<string>}  $definition
+     * @param  array{columns: list<string|array{field: string, label: ?string}>, filters?: array, sorts?: array, totals?: list<string>}  $definition
      * @return array{
      *     columns: list<array{name: string, label: string, type: string}>,
      *     rows: LengthAwarePaginator,
@@ -23,10 +24,10 @@ class ReportRunner
     public function run(array $source, array $definition, int $perPage = 25, int $page = 1): array
     {
         $query = $this->builder->build($source, $definition);
-        $aliases = array_map(ReportQueryBuilder::alias(...), $definition['columns']);
+        $aliases = array_map(ReportQueryBuilder::alias(...), ReportDefinition::columnFields($definition));
 
         return [
-            'columns' => $this->columns($source, $definition['columns']),
+            'columns' => $this->columns($source, ReportDefinition::columns($definition)),
             'rows' => (clone $query)
                 ->paginate($perPage, ['*'], 'page', $page)
                 ->through(fn ($model): array => $model->only($aliases)),
@@ -51,11 +52,11 @@ class ReportRunner
 
     protected function columns(array $source, array $columns): array
     {
-        return array_map(fn (string $name): array => [
-            'name' => $name,
-            'key' => ReportQueryBuilder::alias($name),
-            'label' => $source['fields'][$name]['label'],
-            'type' => $source['fields'][$name]['type'],
+        return array_map(fn (array $column): array => [
+            'name' => $column['field'],
+            'key' => ReportQueryBuilder::alias($column['field']),
+            'label' => ReportDefinition::columnLabel($column, $source),
+            'type' => $source['fields'][$column['field']]['type'],
         ], $columns);
     }
 }

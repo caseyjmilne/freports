@@ -5,6 +5,7 @@ namespace App\Plugins\Freports\Export;
 use App\Plugins\Freports\Models\Report;
 use App\Plugins\Freports\Query\ReportQueryBuilder;
 use App\Plugins\Freports\Query\SummaryBuilder;
+use App\Plugins\Freports\Support\ReportDefinition;
 use BackedEnum;
 use DateTimeInterface;
 use InvalidArgumentException;
@@ -72,26 +73,28 @@ class ReportExporter
 
     protected function exportTable(array $source, array $definition, string $format, string $filename): StreamedResponse
     {
-        $columns = $definition['columns'];
+        $columns = ReportDefinition::columns($definition);
         $groupBy = $definition['group_by'] ?? null;
         $totalFields = $definition['totals'] ?? [];
 
         // Exports include the group field as the first column so rows stay meaningful
-        if ($groupBy && ! in_array($groupBy, $columns, true)) {
-            array_unshift($columns, $groupBy);
+        if ($groupBy && ! in_array($groupBy, array_column($columns, 'field'), true)) {
+            array_unshift($columns, ['field' => $groupBy, 'label' => null]);
         }
+
+        $fields = array_column($columns, 'field');
 
         $query = $this->builder->build($source, $definition);
 
         // Chunked iteration needs a stable order (the builder already orders by the group first)
         $query->orderBy($query->getModel()->getQualifiedKeyName());
 
-        return response()->streamDownload(function () use ($format, $query, $columns, $source, $groupBy, $totalFields): void {
+        return response()->streamDownload(function () use ($format, $query, $columns, $fields, $source, $groupBy, $totalFields): void {
             $writer = $this->makeWriter($format);
             $writer->openToFile('php://output');
 
             $writer->addRow(Row::fromValues(array_map(
-                fn (string $name): string => $source['fields'][$name]['label'],
+                fn (array $column): string => ReportDefinition::columnLabel($column, $source),
                 $columns,
             )));
 
@@ -108,7 +111,7 @@ class ReportExporter
 
                     // Group changed: close off the previous group with its summary row
                     if ($groupCount > 0 && $group !== $currentGroup) {
-                        $writer->addRow($this->summaryRow($columns, $this->groupLabel($currentGroup), $groupCount, $groupSums));
+                        $writer->addRow($this->summaryRow($fields, $this->groupLabel($currentGroup), $groupCount, $groupSums));
                         $groupCount = 0;
                         $groupSums = array_fill_keys($totalFields, 0);
                     }
@@ -121,7 +124,7 @@ class ReportExporter
                         $model->getAttribute(ReportQueryBuilder::alias($name)),
                         $source['fields'][$name]['type'],
                     ),
-                    $columns,
+                    $fields,
                 )));
 
                 $groupCount++;
@@ -136,12 +139,12 @@ class ReportExporter
 
             // Summary for the last group
             if ($groupAlias !== null && $groupCount > 0) {
-                $writer->addRow($this->summaryRow($columns, $this->groupLabel($currentGroup), $groupCount, $groupSums));
+                $writer->addRow($this->summaryRow($fields, $this->groupLabel($currentGroup), $groupCount, $groupSums));
             }
 
             // Grand total row
             if ($groupAlias !== null || $totalFields !== []) {
-                $writer->addRow($this->summaryRow($columns, 'Total', $grandCount, $grandSums));
+                $writer->addRow($this->summaryRow($fields, 'Total', $grandCount, $grandSums));
             }
 
             $writer->close();
@@ -151,13 +154,14 @@ class ReportExporter
     /**
      * A summary line: "<label>: <n> records" in the first cell, sums under their columns.
      *
+     * @param  list<string>  $fields
      * @param  array<string, float>  $sums
      */
-    protected function summaryRow(array $columns, string $label, int $count, array $sums): Row
+    protected function summaryRow(array $fields, string $label, int $count, array $sums): Row
     {
         $values = [];
 
-        foreach (array_values($columns) as $index => $name) {
+        foreach (array_values($fields) as $index => $name) {
             $values[] = match (true) {
                 array_key_exists($name, $sums) => $sums[$name],
                 $index === 0 => $label.': '.$count.' '.str('record')->plural($count),

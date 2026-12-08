@@ -3,6 +3,7 @@
 namespace App\Plugins\Freports\Query;
 
 use App\Plugins\Freports\Filters\RelativePeriod;
+use App\Plugins\Freports\Support\ReportDefinition;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\SoftDeletes;
@@ -98,7 +99,7 @@ class ReportQueryBuilder
     public function build(array $source, array $definition): Builder
     {
         $query = $this->newQuery($source);
-        $columns = $definition['columns'] ?? [];
+        $columns = ReportDefinition::columnFields($definition);
         $groupBy = $definition['group_by'] ?? null;
 
         if ($columns === []) {

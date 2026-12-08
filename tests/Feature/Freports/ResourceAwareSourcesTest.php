@@ -50,6 +50,18 @@ class ResourceAwareSourcesTest extends TestCase
         $this->assertArrayHasKey('post', $sources);
     }
 
+    public function test_related_fields_are_hidden_when_the_user_cannot_view_the_related_resource(): void
+    {
+        $this->assertArrayHasKey('category.name', $this->sources()['post']['fields']);
+
+        Gate::policy(Category::class, DenyAllPolicy::class);
+
+        $fields = $this->sources()['post']['fields'];
+
+        $this->assertArrayNotHasKey('category.name', $fields);
+        $this->assertArrayHasKey('title', $fields);
+    }
+
     public function test_report_query_respects_the_resource_query(): void
     {
         $names = app(ReportQueryBuilder::class)

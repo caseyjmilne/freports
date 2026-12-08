@@ -46,7 +46,7 @@ class SourceDiscovery
                 'resource' => $resource,
                 'model' => $modelClass,
                 'table' => $model->getTable(),
-                'fields' => $this->fields($model, $maxDepth),
+                'fields' => $this->fields($panel, $model, $maxDepth),
             ];
         }
 
@@ -54,9 +54,20 @@ class SourceDiscovery
     }
 
     /**
+     * Related models are offered only if the user can view their resource.
+     * A model with no resource on the panel has no permissions to check, so it stays available.
+     */
+    protected function canViewRelated(Panel $panel, Model $related): bool
+    {
+        $resource = $panel->getModelResource($related);
+
+        return $resource === null || $resource::canViewAny();
+    }
+
+    /**
      * Columns of the model, plus columns of related models up to $depthRemaining levels away.
      */
-    protected function fields(Model $model, int $depthRemaining, string $prefix = '', string $labelPrefix = ''): array
+    protected function fields(Panel $panel, Model $model, int $depthRemaining, string $prefix = '', string $labelPrefix = ''): array
     {
         $fields = [];
 
@@ -72,7 +83,12 @@ class SourceDiscovery
 
         if ($depthRemaining > 0) {
             foreach ($this->relations($model) as $relationName => $related) {
+                if (! $this->canViewRelated($panel, $related)) {
+                    continue;
+                }
+
                 $fields += $this->fields(
+                    $panel,
                     $related,
                     $depthRemaining - 1,
                     $prefix.$relationName.'.',

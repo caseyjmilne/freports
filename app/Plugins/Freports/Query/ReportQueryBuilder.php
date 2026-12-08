@@ -3,6 +3,9 @@
 namespace App\Plugins\Freports\Query;
 
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Database\Query\JoinClause;
 use Illuminate\Support\Carbon;
 use InvalidArgumentException;
 
@@ -19,19 +22,28 @@ class ReportQueryBuilder
         'enum' => ['equals', 'not_equals', 'in', 'is_empty', 'is_not_empty'],
     ];
 
+    protected const JOIN_PREFIX = 'fr_';
+
     /**
-     * @param  array{model: class-string, table: string, fields: array<string, array{type: string}>}  $source
-     * @param  array{
-     *     columns: list<string>,
-     *     filters?: list<array{field: string, operator: string, value?: mixed}>,
-     *     sorts?: list<array{field: string, direction?: string}>
-     * }  $definition
+     * Relationship path → table alias, for joins already added to the current query.
+     *
+     * @var array<string, string>
      */
+    protected array $joins = [];
+
+    /**
+     * The result column name for a field: "category.name" → "category__name".
+     */
+    public static function alias(string $field): string
+    {
+        return str_replace('.', '__', $field);
+    }
+
     public function build(array $source, array $definition): Builder
     {
-        $table = $source['table'];
-        $query = $source['model']::query();
+        $this->joins = [];
 
+        $query = $source['model']::query();
         $columns = $definition['columns'] ?? [];
 
         if ($columns === []) {
@@ -39,7 +51,7 @@ class ReportQueryBuilder
         }
 
         $query->select(array_map(
-            fn (string $column): string => $this->qualify($source, $column),
+            fn (string $column): string => $this->qualify($query, $source, $column).' as '.static::alias($column),
             $columns,
         ));
 
@@ -49,15 +61,78 @@ class ReportQueryBuilder
 
         foreach ($definition['sorts'] ?? [] as $sort) {
             $direction = strtolower($sort['direction'] ?? 'asc') === 'desc' ? 'desc' : 'asc';
-            $query->orderBy($this->qualify($source, $sort['field']), $direction);
+            $query->orderBy($this->qualify($query, $source, $sort['field']), $direction);
         }
 
         return $query;
     }
 
+    /**
+     * Turn a field into a qualified column, adding any joins it needs.
+     */
+    public function qualify(Builder $query, array $source, string $field): string
+    {
+        if (! array_key_exists($field, $source['fields'])) {
+            throw new InvalidArgumentException("Unknown field [{$field}] for source [{$source['table']}].");
+        }
+
+        if (! str_contains($field, '.')) {
+            return $source['table'].'.'.$field;
+        }
+
+        $segments = explode('.', $field);
+        $column = array_pop($segments);
+
+        return $this->joinPath($query, $segments).'.'.$column;
+    }
+
+    /**
+     * Left-join each relationship in the path (once) and return the final table alias.
+     *
+     * @param  list<string>  $segments
+     */
+    protected function joinPath(Builder $query, array $segments): string
+    {
+        $model = $query->getModel();
+        $parentAlias = $model->getTable();
+        $path = '';
+
+        foreach ($segments as $segment) {
+            $path = $path === '' ? $segment : $path.'.'.$segment;
+            $relation = $model->{$segment}();
+            $related = $relation->getRelated();
+            $alias = self::JOIN_PREFIX.static::alias($path);
+
+            if (! isset($this->joins[$path])) {
+                if ($relation instanceof BelongsTo) {
+                    $first = $alias.'.'.$relation->getOwnerKeyName();
+                    $second = $parentAlias.'.'.$relation->getForeignKeyName();
+                } else {
+                    $first = $alias.'.'.$relation->getForeignKeyName();
+                    $second = $parentAlias.'.'.$relation->getLocalKeyName();
+                }
+
+                $query->leftJoin($related->getTable().' as '.$alias, function (JoinClause $join) use ($first, $second, $related, $alias): void {
+                    $join->on($first, '=', $second);
+
+                    if (in_array(SoftDeletes::class, class_uses_recursive($related), true)) {
+                        $join->whereNull($alias.'.'.$related->getDeletedAtColumn());
+                    }
+                });
+
+                $this->joins[$path] = $alias;
+            }
+
+            $model = $related;
+            $parentAlias = $alias;
+        }
+
+        return $parentAlias;
+    }
+
     protected function applyFilter(Builder $query, array $source, array $filter): void
     {
-        $column = $this->qualify($source, $filter['field']);
+        $column = $this->qualify($query, $source, $filter['field']);
         $type = $source['fields'][$filter['field']]['type'];
         $operator = $filter['operator'];
         $value = $filter['value'] ?? null;
@@ -107,15 +182,6 @@ class ReportQueryBuilder
         }
 
         $query->whereBetween($column, [$from, $to]);
-    }
-
-    protected function qualify(array $source, string $field): string
-    {
-        if (! array_key_exists($field, $source['fields'])) {
-            throw new InvalidArgumentException("Unknown field [{$field}] for source [{$source['table']}].");
-        }
-
-        return $source['table'].'.'.$field;
     }
 
     protected function escapeLike(mixed $value): string

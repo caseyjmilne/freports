@@ -23,23 +23,15 @@ class ReportRunner
     public function run(array $source, array $definition, int $perPage = 25, int $page = 1): array
     {
         $query = $this->builder->build($source, $definition);
+        $aliases = array_map(ReportQueryBuilder::alias(...), $definition['columns']);
 
         return [
             'columns' => $this->columns($source, $definition['columns']),
             'rows' => (clone $query)
                 ->paginate($perPage, ['*'], 'page', $page)
-                ->through(fn ($model): array => $model->only($definition['columns'])),
+                ->through(fn ($model): array => $model->only($aliases)),
             'totals' => $this->totals($query, $source, $definition['totals'] ?? []),
         ];
-    }
-
-    protected function columns(array $source, array $columns): array
-    {
-        return array_map(fn (string $name): array => [
-            'name' => $name,
-            'label' => $source['fields'][$name]['label'],
-            'type' => $source['fields'][$name]['type'],
-        ], $columns);
     }
 
     protected function totals($query, array $source, array $fields): array
@@ -51,9 +43,19 @@ class ReportRunner
                 throw new InvalidArgumentException("Totals are only available for number fields; [{$field}] is not one.");
             }
 
-            $totals[$field] = (clone $query)->reorder()->sum($source['table'].'.'.$field);
+            $totals[$field] = (clone $query)->reorder()->sum($this->builder->qualify($query, $source, $field));
         }
 
         return $totals;
+    }
+
+    protected function columns(array $source, array $columns): array
+    {
+        return array_map(fn (string $name): array => [
+            'name' => $name,
+            'key' => ReportQueryBuilder::alias($name),
+            'label' => $source['fields'][$name]['label'],
+            'type' => $source['fields'][$name]['type'],
+        ], $columns);
     }
 }

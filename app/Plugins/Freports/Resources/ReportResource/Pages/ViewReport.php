@@ -73,11 +73,13 @@ class ViewReport extends Page implements HasTable
 
     protected function makeColumn(array $field, bool $withTotal): Column
     {
+        $name = ReportQueryBuilder::alias($field['name']);
+
         if ($field['type'] === 'boolean') {
-            return IconColumn::make($field['name'])->label($field['label'])->boolean();
+            return IconColumn::make($name)->label($field['label'])->boolean();
         }
 
-        $column = TextColumn::make($field['name'])->label($field['label']);
+        $column = TextColumn::make($name)->label($field['label']);
 
         return match ($field['type']) {
             'date' => $column->dateTime(),

@@ -4,6 +4,7 @@ namespace App\Plugins\Freports\Export;
 
 use App\Plugins\Freports\Models\Report;
 use App\Plugins\Freports\Query\ReportQueryBuilder;
+use BackedEnum;
 use DateTimeInterface;
 use InvalidArgumentException;
 use OpenSpout\Common\Entity\Row;
@@ -33,13 +34,13 @@ class ReportExporter
 
         // Chunked iteration needs a stable order
         if (empty($definition['sorts'])) {
-            $query->orderBy($source['table'].'.'.$query->getModel()->getKeyName());
+            $query->orderBy($query->getModel()->getQualifiedKeyName());
         }
 
         $totals = [];
 
         foreach ($definition['totals'] ?? [] as $field) {
-            $totals[$field] = (clone $query)->reorder()->sum($source['table'].'.'.$field);
+            $totals[$field] = (clone $query)->reorder()->sum($this->builder->qualify($query, $source, $field));
         }
 
         $filename = str($report->name)->slug().'-'.now()->format('Y-m-d').'.'.$format;
@@ -55,7 +56,10 @@ class ReportExporter
 
             foreach ($query->lazy(1000) as $model) {
                 $writer->addRow(Row::fromValues(array_map(
-                    fn (string $name): mixed => $this->formatValue($model->getAttribute($name), $source['fields'][$name]['type']),
+                    fn (string $name): mixed => $this->formatValue(
+                        $model->getAttribute(ReportQueryBuilder::alias($name)),
+                        $source['fields'][$name]['type'],
+                    ),
                     $columns,
                 )));
             }
@@ -82,7 +86,8 @@ class ReportExporter
         return match (true) {
             $value === null => '',
             $value instanceof DateTimeInterface => $value->format('Y-m-d H:i:s'),
-            $value instanceof UnitEnum => $value instanceof \BackedEnum ? $value->value : $value->name,
+            $value instanceof BackedEnum => $value->value,
+            $value instanceof UnitEnum => $value->name,
             $type === 'boolean' => $value ? 'Yes' : 'No',
             default => $value,
         };

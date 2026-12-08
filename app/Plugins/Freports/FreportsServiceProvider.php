@@ -9,6 +9,6 @@ class FreportsServiceProvider extends ServiceProvider
     public function boot(): void
     {
         $this->loadMigrationsFrom(__DIR__.'/database/migrations');
-        $this->loadViewsFrom(__DIR__.'/Resources/views', 'freports');
+        $this->loadViewsFrom(__DIR__.'/views', 'freports');
     }
 }

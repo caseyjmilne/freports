@@ -46,7 +46,10 @@ php
 [
     'type' => 'table' | 'summary',
     // table reports
-    'columns' => ['title', 'category.name'],
+    'columns' => [                               // old reports may store plain field names; read via ReportDefinition
+        ['field' => 'title', 'label' => 'Post title'],
+        ['field' => 'category.name', 'label' => null],   // null = the field's label
+    ],
     'totals' => ['price'],                       // number fields only
     'group_by' => 'category.name' | null,
     'sorts' => [['field' => 'title', 'direction' => 'asc']],

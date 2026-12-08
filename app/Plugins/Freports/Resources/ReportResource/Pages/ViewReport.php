@@ -2,10 +2,12 @@
 
 namespace App\Plugins\Freports\Resources\ReportResource\Pages;
 
+use App\Plugins\Freports\Charts\ChartData;
 use App\Plugins\Freports\Export\ReportExporter;
 use App\Plugins\Freports\Query\ReportQueryBuilder;
 use App\Plugins\Freports\Query\SummaryBuilder;
 use App\Plugins\Freports\Resources\ReportResource;
+use App\Plugins\Freports\Widgets\ReportChartWidget;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
 use Filament\Actions\EditAction;
@@ -222,6 +224,26 @@ class ViewReport extends Page implements HasTable
         }
 
         return $column;
+    }
+
+    // Header widgets
+
+    protected function getHeaderWidgets(): array
+    {
+        $definition = $this->record->definition;
+
+        if (($definition['type'] ?? 'table') !== 'summary' || blank($definition['chart']['type'] ?? null)) {
+            return [];
+        }
+
+        $source = ReportResource::sources()[$this->record->source] ?? null;
+
+        // Nothing chartable (e.g. only min/max of dates): show no chart
+        if ($source === null || ChartData::chartableMeasures(app(SummaryBuilder::class)->columns($source, $definition)) === []) {
+            return [];
+        }
+
+        return [ReportChartWidget::make(['reportId' => $this->record->id])];
     }
 
     // Header actions

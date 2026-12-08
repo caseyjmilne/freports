@@ -2,6 +2,7 @@
 
 namespace App\Plugins\Freports\Resources;
 
+use App\Plugins\Freports\Charts\ChartData;
 use App\Plugins\Freports\Models\Report;
 use App\Plugins\Freports\Query\ReportQueryBuilder;
 use App\Plugins\Freports\Query\SummaryBuilder;
@@ -135,6 +136,14 @@ class ReportResource extends Resource
                         ->minItems(1)
                         ->defaultItems(1)
                         ->addActionLabel('Add value'),
+                ]),
+
+                Section::make('Chart')->visible($isSummary)->schema([
+                    Select::make('chart_type')
+                        ->label('Chart type')
+                        ->options(ChartData::TYPES)
+                        ->placeholder('None')
+                        ->helperText('Shown above the summary table. With one group, bar and line charts draw every value. With two groups, they draw one series per value of the second group, using the first value only. Pie and doughnut charts use the first group and the first value only. Minimum and maximum of dates are not charted. Only the first '.ChartData::LABEL_LIMIT.' groups are shown.'),
                 ]),
 
                 // Both types
@@ -293,6 +302,9 @@ class ReportResource extends Resource
                 ])->all(),
                 'filters' => $filters,
                 'sorts' => collect($data['sorts'] ?? [])->values()->all(),
+                'chart' => ($data['type'] ?? 'table') === 'summary' && filled($data['chart_type'] ?? null)
+                    ? ['type' => $data['chart_type']]
+                    : null,
             ],
         ];
     }
@@ -324,6 +336,7 @@ class ReportResource extends Resource
             'measures' => $definition['measures'] ?? [],
             'filters' => $filters,
             'sorts' => $definition['sorts'] ?? [],
+            'chart_type' => $definition['chart']['type'] ?? null,
         ];
     }
 }

@@ -14,6 +14,7 @@ use App\Plugins\Freports\Resources\ReportResource\Pages\ViewReport;
 use App\Plugins\Freports\Sources\SourceDiscovery;
 use App\Plugins\Freports\Support\ReportDefinition;
 use BackedEnum;
+use Filament\Actions\Action;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\EditAction;
 use Filament\Actions\ViewAction;
@@ -68,8 +69,9 @@ class ReportResource extends Resource
                         ->options(collect(static::sources())->mapWithKeys(fn (array $source): array => [$source['key'] => $source['label']]))
                         ->required()
                         ->live()
-                        ->afterStateUpdated(function (Set $set): void {
-                            $set('columns', []);
+                        ->afterStateUpdated(function (Set $set, ?string $state): void {
+                            // Only runs when the user changes the source, never when an existing report is loaded
+                            $set('columns', static::columnRows(static::ownColumnFields($state)));
                             $set('totals', []);
                             $set('group_by', null);
                             $set('dimensions', []);
@@ -81,7 +83,39 @@ class ReportResource extends Resource
 
                 // Table reports
 
-                Section::make('Columns')->visible($isTable)->schema([
+                Section::make('Columns')->visible($isTable)->headerActions([
+                    Action::make('addColumns')
+                        ->label('Add columns')
+                        ->icon(Heroicon::OutlinedPlus)
+                        ->link()
+                        ->visible(fn (Get $schemaGet): bool => filled($schemaGet('source')))
+                        ->modalHeading('Add columns')
+                        ->modalSubmitActionLabel('Add')
+                        ->schema(fn (Get $schemaGet): array => [
+                            CheckboxList::make('fields')
+                                ->hiddenLabel()
+                                ->options(array_diff_key(
+                                    static::fieldOptions($schemaGet('source')),
+                                    array_flip(static::repeaterFields($schemaGet('columns'))),
+                                ))
+                                ->required()
+                                ->searchable()
+                                ->bulkToggleable()
+                                ->columns(3),
+                        ])
+                        ->action(function (array $data, Get $schemaGet, Set $schemaSet): void {
+                            $columns = $schemaGet('columns') ?? [];
+                            $present = static::repeaterFields($columns);
+
+                            // Append in source field order, skipping fields already in the repeater
+                            $new = array_values(array_filter(
+                                array_keys(static::fieldOptions($schemaGet('source'))),
+                                fn (string $field): bool => in_array($field, $data['fields'] ?? [], true) && ! in_array($field, $present, true),
+                            ));
+
+                            $schemaSet('columns', [...$columns, ...static::columnRows($new)]);
+                        }),
+                ])->schema([
                     Repeater::make('columns')
                         ->hiddenLabel()
                         ->schema([
@@ -269,6 +303,50 @@ class ReportResource extends Resource
             ->when($types !== [], fn ($fields) => $fields->whereIn('type', $types))
             ->mapWithKeys(fn (array $field): array => [$field['name'] => $field['label']])
             ->all();
+    }
+
+    /**
+     * Fields of the source's own model (no relationship fields), without the primary key.
+     *
+     * @return list<string>
+     */
+    protected static function ownColumnFields(?string $source): array
+    {
+        $source = static::sources()[$source] ?? null;
+
+        if ($source === null) {
+            return [];
+        }
+
+        $keyName = (new $source['model'])->getKeyName();
+
+        return array_values(array_filter(
+            array_keys($source['fields']),
+            fn (string $field): bool => ! str_contains($field, '.') && $field !== $keyName,
+        ));
+    }
+
+    /**
+     * Repeater items for the given fields, with empty labels.
+     *
+     * @param  list<string>  $fields
+     * @return array<string, array{field: string, label: null}>
+     */
+    protected static function columnRows(array $fields): array
+    {
+        return collect($fields)
+            ->mapWithKeys(fn (string $field): array => [(string) Str::uuid() => ['field' => $field, 'label' => null]])
+            ->all();
+    }
+
+    /**
+     * Field names currently in the columns repeater.
+     *
+     * @return list<string>
+     */
+    protected static function repeaterFields(?array $columns): array
+    {
+        return array_values(array_filter(array_column($columns ?? [], 'field')));
     }
 
     protected static function fieldType(?string $source, ?string $field): ?string

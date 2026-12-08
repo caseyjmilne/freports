@@ -4,6 +4,7 @@ namespace App\Plugins\Freports\Resources;
 
 use App\Plugins\Freports\Models\Report;
 use App\Plugins\Freports\Query\ReportQueryBuilder;
+use App\Plugins\Freports\Query\SummaryBuilder;
 use App\Plugins\Freports\Resources\ReportResource\Pages\CreateReport;
 use App\Plugins\Freports\Resources\ReportResource\Pages\EditReport;
 use App\Plugins\Freports\Resources\ReportResource\Pages\ListReports;
@@ -38,9 +39,16 @@ class ReportResource extends Resource
 
     protected const NO_VALUE_OPERATORS = ['is_empty', 'is_not_empty', 'is_true', 'is_false'];
 
+    public const TYPES = [
+        'table' => 'Table (list of records)',
+        'summary' => 'Summary (grouped totals)',
+    ];
+
     public static function form(Schema $schema): Schema
     {
         $hasSource = fn (Get $get): bool => filled($get('source'));
+        $isTable = fn (Get $get): bool => filled($get('source')) && $get('type') !== 'summary';
+        $isSummary = fn (Get $get): bool => filled($get('source')) && $get('type') === 'summary';
 
         return $schema
             ->columns(1)
@@ -48,6 +56,11 @@ class ReportResource extends Resource
                 Section::make('Details')->schema([
                     TextInput::make('name')->required()->maxLength(255),
                     Textarea::make('description')->rows(2),
+                    Select::make('type')
+                        ->options(self::TYPES)
+                        ->default('table')
+                        ->required()
+                        ->live(),
                     Select::make('source')
                         ->options(collect(static::sources())->mapWithKeys(fn (array $source): array => [$source['key'] => $source['label']]))
                         ->required()
@@ -56,12 +69,16 @@ class ReportResource extends Resource
                             $set('columns', []);
                             $set('totals', []);
                             $set('group_by', null);
+                            $set('dimensions', []);
+                            $set('measures', []);
                             $set('filters', []);
                             $set('sorts', []);
                         }),
                 ]),
 
-                Section::make('Columns')->visible($hasSource)->schema([
+                // Table reports
+
+                Section::make('Columns')->visible($isTable)->schema([
                     CheckboxList::make('columns')
                         ->hiddenLabel()
                         ->options(fn (Get $get): array => static::fieldOptions($get('source')))
@@ -73,12 +90,54 @@ class ReportResource extends Resource
                         ->columns(3),
                 ]),
 
-                Section::make('Grouping')->visible($hasSource)->schema([
+                Section::make('Grouping')->visible($isTable)->schema([
                     Select::make('group_by')
                         ->label('Group rows by')
                         ->options(fn (Get $get): array => static::fieldOptions($get('source')))
                         ->placeholder('No grouping'),
                 ]),
+
+                // Summary reports
+
+                Section::make('Summary')->visible($isSummary)->schema([
+                    Repeater::make('dimensions')
+                        ->label('Group by')
+                        ->schema([
+                            Select::make('field')
+                                ->options(fn (Get $get): array => static::fieldOptions($get('../../source')))
+                                ->required()
+                                ->live()
+                                ->afterStateUpdated(fn (Set $set) => $set('period', null)),
+                            Select::make('period')
+                                ->options(collect(SummaryBuilder::PERIODS)->mapWithKeys(fn (string $period): array => [$period => Str::headline($period)])->all())
+                                ->placeholder('Exact value')
+                                ->visible(fn (Get $get): bool => static::fieldType($get('../../source'), $get('field')) === 'date'),
+                        ])
+                        ->columns(2)
+                        ->minItems(1)
+                        ->maxItems(2)
+                        ->defaultItems(1)
+                        ->addActionLabel('Add group'),
+                    Repeater::make('measures')
+                        ->label('Values')
+                        ->schema([
+                            Select::make('function')
+                                ->options(SummaryBuilder::FUNCTION_LABELS)
+                                ->required()
+                                ->live()
+                                ->afterStateUpdated(fn (Set $set) => $set('field', null)),
+                            Select::make('field')
+                                ->options(fn (Get $get): array => static::fieldOptions($get('../../source'), SummaryBuilder::FUNCTIONS[$get('function')] ?? []))
+                                ->required()
+                                ->visible(fn (Get $get): bool => filled($get('function')) && $get('function') !== 'count'),
+                        ])
+                        ->columns(2)
+                        ->minItems(1)
+                        ->defaultItems(1)
+                        ->addActionLabel('Add value'),
+                ]),
+
+                // Both types
 
                 Section::make('Filters')->visible($hasSource)->schema([
                     Repeater::make('filters')
@@ -106,7 +165,7 @@ class ReportResource extends Resource
                         ->addActionLabel('Add filter'),
                 ]),
 
-                Section::make('Sorting')->visible($hasSource)->schema([
+                Section::make('Sorting')->visible($isTable)->schema([
                     Repeater::make('sorts')
                         ->hiddenLabel()
                         ->schema([
@@ -133,6 +192,11 @@ class ReportResource extends Resource
                 TextColumn::make('name')->searchable()->sortable(),
                 TextColumn::make('source')
                     ->formatStateUsing(fn (string $state): string => static::sources()[$state]['label'] ?? $state),
+                TextColumn::make('definition.type')
+                    ->label('Type')
+                    ->default('table')
+                    ->formatStateUsing(fn (?string $state): string => Str::headline($state ?? 'table'))
+                    ->badge(),
                 TextColumn::make('updated_at')->dateTime()->sortable(),
             ])
             ->recordActions([
@@ -162,17 +226,27 @@ class ReportResource extends Resource
         return once(fn (): array => app(SourceDiscovery::class)->discover(Filament::getCurrentOrDefaultPanel()));
     }
 
-    protected static function fieldOptions(?string $source, ?string $type = null): array
+    /**
+     * @param  string|list<string>|null  $types  Limit to these field types
+     */
+    protected static function fieldOptions(?string $source, string|array|null $types = null): array
     {
+        $types = (array) $types;
+
         return collect(static::sources()[$source]['fields'] ?? [])
-            ->when($type, fn ($fields) => $fields->where('type', $type))
+            ->when($types !== [], fn ($fields) => $fields->whereIn('type', $types))
             ->mapWithKeys(fn (array $field): array => [$field['name'] => $field['label']])
             ->all();
     }
 
+    protected static function fieldType(?string $source, ?string $field): ?string
+    {
+        return static::sources()[$source]['fields'][$field]['type'] ?? null;
+    }
+
     protected static function operatorOptions(?string $source, ?string $field): array
     {
-        $type = static::sources()[$source]['fields'][$field]['type'] ?? null;
+        $type = static::fieldType($source, $field);
 
         return collect(ReportQueryBuilder::OPERATORS[$type] ?? [])
             ->mapWithKeys(fn (string $operator): array => [$operator => Str::headline($operator)])
@@ -205,9 +279,18 @@ class ReportResource extends Resource
             'description' => $data['description'] ?? null,
             'source' => $data['source'],
             'definition' => [
+                'type' => $data['type'] ?? 'table',
                 'columns' => array_values($data['columns'] ?? []),
                 'totals' => array_values($data['totals'] ?? []),
                 'group_by' => $data['group_by'] ?? null,
+                'dimensions' => collect($data['dimensions'] ?? [])->values()->map(fn (array $dimension): array => [
+                    'field' => $dimension['field'],
+                    'period' => $dimension['period'] ?? null,
+                ])->all(),
+                'measures' => collect($data['measures'] ?? [])->values()->map(fn (array $measure): array => [
+                    'function' => $measure['function'],
+                    'field' => $measure['function'] === 'count' ? null : ($measure['field'] ?? null),
+                ])->all(),
                 'filters' => $filters,
                 'sorts' => collect($data['sorts'] ?? [])->values()->all(),
             ],
@@ -233,9 +316,12 @@ class ReportResource extends Resource
 
         return [
             ...$data,
+            'type' => $definition['type'] ?? 'table',
             'columns' => $definition['columns'] ?? [],
             'totals' => $definition['totals'] ?? [],
             'group_by' => $definition['group_by'] ?? null,
+            'dimensions' => $definition['dimensions'] ?? [],
+            'measures' => $definition['measures'] ?? [],
             'filters' => $filters,
             'sorts' => $definition['sorts'] ?? [],
         ];

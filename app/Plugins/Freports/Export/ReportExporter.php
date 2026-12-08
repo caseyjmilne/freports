@@ -4,6 +4,7 @@ namespace App\Plugins\Freports\Export;
 
 use App\Plugins\Freports\Models\Report;
 use App\Plugins\Freports\Query\ReportQueryBuilder;
+use App\Plugins\Freports\Query\SummaryBuilder;
 use BackedEnum;
 use DateTimeInterface;
 use InvalidArgumentException;
@@ -20,6 +21,7 @@ class ReportExporter
 
     public function __construct(
         protected ReportQueryBuilder $builder,
+        protected SummaryBuilder $summary,
     ) {}
 
     public function export(Report $report, array $source, string $format): StreamedResponse
@@ -29,6 +31,47 @@ class ReportExporter
         }
 
         $definition = $report->definition;
+        $filename = str($report->name)->slug().'-'.now()->format('Y-m-d').'.'.$format;
+
+        if (($definition['type'] ?? 'table') === 'summary') {
+            return $this->exportSummary($source, $definition, $format, $filename);
+        }
+
+        return $this->exportTable($source, $definition, $format, $filename);
+    }
+
+    protected function exportSummary(array $source, array $definition, string $format, string $filename): StreamedResponse
+    {
+        $columns = $this->summary->columns($source, $definition);
+        $results = $this->summary->results($source, $definition);
+
+        return response()->streamDownload(function () use ($format, $columns, $results): void {
+            $writer = $this->makeWriter($format);
+            $writer->openToFile('php://output');
+
+            $writer->addRow(Row::fromValues(array_column($columns, 'label')));
+
+            foreach ($results['rows'] as $row) {
+                $writer->addRow(Row::fromValues(array_map(
+                    fn (array $column): mixed => $row[$column['key']] ?? '',
+                    $columns,
+                )));
+            }
+
+            $writer->addRow(Row::fromValues(array_map(
+                fn (array $column, int $index): mixed => $column['kind'] === 'measure'
+                    ? ($results['total'][$column['key']] ?? '')
+                    : ($index === 0 ? 'Total' : ''),
+                $columns,
+                array_keys($columns),
+            )));
+
+            $writer->close();
+        }, $filename);
+    }
+
+    protected function exportTable(array $source, array $definition, string $format, string $filename): StreamedResponse
+    {
         $columns = $definition['columns'];
         $groupBy = $definition['group_by'] ?? null;
         $totalFields = $definition['totals'] ?? [];
@@ -42,8 +85,6 @@ class ReportExporter
 
         // Chunked iteration needs a stable order (the builder already orders by the group first)
         $query->orderBy($query->getModel()->getQualifiedKeyName());
-
-        $filename = str($report->name)->slug().'-'.now()->format('Y-m-d').'.'.$format;
 
         return response()->streamDownload(function () use ($format, $query, $columns, $source, $groupBy, $totalFields): void {
             $writer = $this->makeWriter($format);

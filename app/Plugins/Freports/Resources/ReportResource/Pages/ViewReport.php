@@ -4,12 +4,14 @@ namespace App\Plugins\Freports\Resources\ReportResource\Pages;
 
 use App\Plugins\Freports\Export\ReportExporter;
 use App\Plugins\Freports\Query\ReportQueryBuilder;
+use App\Plugins\Freports\Query\SummaryBuilder;
 use App\Plugins\Freports\Resources\ReportResource;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
 use Filament\Actions\EditAction;
 use Filament\Resources\Pages\Concerns\InteractsWithRecord;
 use Filament\Resources\Pages\Page;
+use Filament\Support\Enums\FontWeight;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\Column;
 use Filament\Tables\Columns\IconColumn;
@@ -22,12 +24,15 @@ use Filament\Tables\Table;
 use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Carbon;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class ViewReport extends Page implements HasTable
 {
     use InteractsWithRecord;
     use InteractsWithTable;
+
+    protected const TOTAL_LABEL = 'Total';
 
     protected static string $resource = ReportResource::class;
 
@@ -47,6 +52,11 @@ class ViewReport extends Page implements HasTable
     {
         $source = ReportResource::sources()[$this->record->source] ?? abort(404, 'Report source no longer exists.');
         $definition = $this->record->definition;
+
+        if (($definition['type'] ?? 'table') === 'summary') {
+            return $this->summaryTable($table, $source, $definition);
+        }
+
         $totals = $definition['totals'] ?? [];
         $groupBy = $definition['group_by'] ?? null;
 
@@ -69,6 +79,70 @@ class ViewReport extends Page implements HasTable
 
         return $table;
     }
+
+    // Summary reports
+
+    protected function summaryTable(Table $table, array $source, array $definition): Table
+    {
+        $summary = app(SummaryBuilder::class);
+        $outputColumns = $summary->columns($source, $definition);
+
+        return $table
+            ->records(function () use ($summary, $source, $definition, $outputColumns): array {
+                $results = $summary->results($source, $definition);
+                $records = $results['rows'];
+
+                // Grand total: label in the first column, measures under their own columns
+                $totalRow = [];
+
+                foreach ($outputColumns as $index => $column) {
+                    $totalRow[$column['key']] = $column['kind'] === 'measure'
+                        ? ($results['total'][$column['key']] ?? null)
+                        : ($index === 0 ? self::TOTAL_LABEL : null);
+                }
+
+                $records[] = $totalRow;
+
+                return collect($records)
+                    ->mapWithKeys(fn (array $row, int $index): array => ['row-'.$index => $row])
+                    ->all();
+            })
+            ->columns(array_map(
+                fn (array $column): Column => $this->makeSummaryColumn($column),
+                $outputColumns,
+            ))
+            ->paginated(false);
+    }
+
+    protected function makeSummaryColumn(array $column): Column
+    {
+        $textColumn = TextColumn::make($column['key'])
+            ->label($column['label'])
+            ->formatStateUsing(fn (mixed $state): string => $this->formatSummaryValue($state, $column['type']))
+            ->weight(fn (mixed $state): ?FontWeight => $state === self::TOTAL_LABEL ? FontWeight::Bold : null);
+
+        if ($column['kind'] === 'measure') {
+            $textColumn->alignEnd();
+        }
+
+        return $textColumn;
+    }
+
+    protected function formatSummaryValue(mixed $state, string $type): string
+    {
+        if ($state === self::TOTAL_LABEL) {
+            return $state;
+        }
+
+        return match ($type) {
+            'date' => Carbon::parse($state)->format('Y-m-d H:i'),
+            'number' => rtrim(rtrim(number_format((float) $state, 2), '0'), '.'),
+            'boolean' => $state ? 'Yes' : 'No',
+            default => (string) $state,
+        };
+    }
+
+    // Table reports
 
     protected function buildQuery(array $source, array $definition): Builder
     {
@@ -149,6 +223,8 @@ class ViewReport extends Page implements HasTable
 
         return $column;
     }
+
+    // Header actions
 
     protected function getHeaderActions(): array
     {

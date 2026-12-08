@@ -40,6 +40,26 @@ class ReportQueryBuilder
     }
 
     /**
+     * A fresh query for the source, with join tracking reset.
+     */
+    public function newQuery(array $source): Builder
+    {
+        $this->joins = [];
+
+        return $source['model']::query();
+    }
+
+    /**
+     * Apply a list of filters to the query.
+     */
+    public function applyFilters(Builder $query, array $source, array $filters): void
+    {
+        foreach ($filters as $filter) {
+            $this->applyFilter($query, $source, $filter);
+        }
+    }
+
+    /**
      * The qualified column for a field, matching the aliases used by joinPath().
      */
     public static function columnFor(array $source, string $field): string
@@ -56,9 +76,7 @@ class ReportQueryBuilder
 
     public function build(array $source, array $definition): Builder
     {
-        $this->joins = [];
-
-        $query = $source['model']::query();
+        $query = $this->newQuery($source);
         $columns = $definition['columns'] ?? [];
         $groupBy = $definition['group_by'] ?? null;
 
@@ -76,9 +94,7 @@ class ReportQueryBuilder
             $selected,
         ));
 
-        foreach ($definition['filters'] ?? [] as $filter) {
-            $this->applyFilter($query, $source, $filter);
-        }
+        $this->applyFilters($query, $source, $definition['filters'] ?? []);
 
         // Rows must be ordered by the group first so each group is contiguous
         if ($groupBy) {

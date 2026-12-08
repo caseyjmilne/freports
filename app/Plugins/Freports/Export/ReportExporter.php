@@ -30,6 +30,13 @@ class ReportExporter
 
         $definition = $report->definition;
         $columns = $definition['columns'];
+        $groupBy = $definition['group_by'] ?? null;
+
+        // Exports include the group field as the first column so rows stay meaningful
+        if ($groupBy && ! in_array($groupBy, $columns, true)) {
+            array_unshift($columns, $groupBy);
+        }
+
         $query = $this->builder->build($source, $definition);
 
         // Chunked iteration needs a stable order

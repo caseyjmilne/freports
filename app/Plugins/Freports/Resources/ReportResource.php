@@ -55,6 +55,7 @@ class ReportResource extends Resource
                         ->afterStateUpdated(function (Set $set): void {
                             $set('columns', []);
                             $set('totals', []);
+                            $set('group_by', null);
                             $set('filters', []);
                             $set('sorts', []);
                         }),
@@ -70,6 +71,13 @@ class ReportResource extends Resource
                         ->label('Show totals for')
                         ->options(fn (Get $get): array => static::fieldOptions($get('source'), 'number'))
                         ->columns(3),
+                ]),
+
+                Section::make('Grouping')->visible($hasSource)->schema([
+                    Select::make('group_by')
+                        ->label('Group rows by')
+                        ->options(fn (Get $get): array => static::fieldOptions($get('source')))
+                        ->placeholder('No grouping'),
                 ]),
 
                 Section::make('Filters')->visible($hasSource)->schema([
@@ -199,6 +207,7 @@ class ReportResource extends Resource
             'definition' => [
                 'columns' => array_values($data['columns'] ?? []),
                 'totals' => array_values($data['totals'] ?? []),
+                'group_by' => $data['group_by'] ?? null,
                 'filters' => $filters,
                 'sorts' => collect($data['sorts'] ?? [])->values()->all(),
             ],
@@ -226,6 +235,7 @@ class ReportResource extends Resource
             ...$data,
             'columns' => $definition['columns'] ?? [],
             'totals' => $definition['totals'] ?? [],
+            'group_by' => $definition['group_by'] ?? null,
             'filters' => $filters,
             'sorts' => $definition['sorts'] ?? [],
         ];

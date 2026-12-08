@@ -39,24 +39,50 @@ class ReportQueryBuilder
         return str_replace('.', '__', $field);
     }
 
+    /**
+     * The qualified column for a field, matching the aliases used by joinPath().
+     */
+    public static function columnFor(array $source, string $field): string
+    {
+        if (! str_contains($field, '.')) {
+            return $source['table'].'.'.$field;
+        }
+
+        $segments = explode('.', $field);
+        $column = array_pop($segments);
+
+        return self::JOIN_PREFIX.static::alias(implode('.', $segments)).'.'.$column;
+    }
+
     public function build(array $source, array $definition): Builder
     {
         $this->joins = [];
 
         $query = $source['model']::query();
         $columns = $definition['columns'] ?? [];
+        $groupBy = $definition['group_by'] ?? null;
 
         if ($columns === []) {
             throw new InvalidArgumentException('A report needs at least one column.');
         }
 
+        // The group field must be selected even when it isn't a visible column
+        $selected = $groupBy && ! in_array($groupBy, $columns, true)
+            ? [...$columns, $groupBy]
+            : $columns;
+
         $query->select(array_map(
             fn (string $column): string => $this->qualify($query, $source, $column).' as '.static::alias($column),
-            $columns,
+            $selected,
         ));
 
         foreach ($definition['filters'] ?? [] as $filter) {
             $this->applyFilter($query, $source, $filter);
+        }
+
+        // Rows must be ordered by the group first so each group is contiguous
+        if ($groupBy) {
+            $query->orderBy($this->qualify($query, $source, $groupBy));
         }
 
         foreach ($definition['sorts'] ?? [] as $sort) {

@@ -2,24 +2,26 @@
 
 namespace App\Plugins\Freports\Resources\ReportResource\Pages;
 
+use App\Plugins\Freports\Export\ReportExporter;
 use App\Plugins\Freports\Query\ReportQueryBuilder;
 use App\Plugins\Freports\Resources\ReportResource;
+use Filament\Actions\Action;
+use Filament\Actions\ActionGroup;
 use Filament\Actions\EditAction;
 use Filament\Resources\Pages\Concerns\InteractsWithRecord;
 use Filament\Resources\Pages\Page;
+use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\Column;
 use Filament\Tables\Columns\IconColumn;
+use Filament\Tables\Columns\Summarizers\Count;
 use Filament\Tables\Columns\Summarizers\Sum;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Concerns\InteractsWithTable;
 use Filament\Tables\Contracts\HasTable;
+use Filament\Tables\Grouping\Group;
 use Filament\Tables\Table;
 use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Database\Eloquent\Builder;
-use App\Plugins\Freports\Export\ReportExporter;
-use Filament\Actions\Action;
-use Filament\Actions\ActionGroup;
-use Filament\Support\Icons\Heroicon;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class ViewReport extends Page implements HasTable
@@ -46,15 +48,31 @@ class ViewReport extends Page implements HasTable
         $source = ReportResource::sources()[$this->record->source] ?? abort(404, 'Report source no longer exists.');
         $definition = $this->record->definition;
         $totals = $definition['totals'] ?? [];
+        $groupBy = $definition['group_by'] ?? null;
 
-        return $table
+        $columns = [];
+
+        foreach (array_values($definition['columns']) as $index => $name) {
+            $columns[] = $this->makeColumn(
+                $source['fields'][$name],
+                withTotal: in_array($name, $totals, true),
+                withCount: $groupBy !== null && $index === 0,
+            );
+        }
+
+        $table = $table
             ->query(fn (): Builder => $this->buildQuery($source, $definition))
-            ->columns(array_map(
-                fn (string $name): Column => $this->makeColumn($source['fields'][$name], in_array($name, $totals, true)),
-                $definition['columns'],
-            ))
+            ->columns($columns)
             ->paginated([10, 25, 50, 100])
             ->defaultPaginationPageOption(25);
+
+        if ($groupBy) {
+            $table
+                ->defaultGroup($this->makeGroup($source, $groupBy))
+                ->groupingSettingsHidden();
+        }
+
+        return $table;
     }
 
     protected function buildQuery(array $source, array $definition): Builder
@@ -71,21 +89,53 @@ class ViewReport extends Page implements HasTable
         return $query;
     }
 
-    protected function makeColumn(array $field, bool $withTotal): Column
+    protected function makeGroup(array $source, string $field): Group
+    {
+        $column = ReportQueryBuilder::columnFor($source, $field);
+
+        return Group::make(ReportQueryBuilder::alias($field))
+            ->label($source['fields'][$field]['label'])
+            // The query builder already orders by the group field
+            ->orderQueryUsing(fn (Builder $query): Builder => $query)
+            ->scopeQueryByKeyUsing(fn (Builder $query, ?string $key): Builder => $key === null
+                ? $query->whereNull($column)
+                : $query->where($column, $key))
+            ->collapsible();
+    }
+
+    protected function makeColumn(array $field, bool $withTotal, bool $withCount): Column
     {
         $name = ReportQueryBuilder::alias($field['name']);
 
-        if ($field['type'] === 'boolean') {
-            return IconColumn::make($name)->label($field['label'])->boolean();
+        $column = $field['type'] === 'boolean'
+            ? IconColumn::make($name)->boolean()
+            : TextColumn::make($name);
+
+        $column->label($field['label']);
+
+        if ($column instanceof TextColumn) {
+            match ($field['type']) {
+                'date' => $column->dateTime(),
+                'number' => $column->numeric(),
+                default => $column->limit(80),
+            };
         }
 
-        $column = TextColumn::make($name)->label($field['label']);
+        $summarizers = [];
 
-        return match ($field['type']) {
-            'date' => $column->dateTime(),
-            'number' => $withTotal ? $column->numeric()->summarize(Sum::make()->label('Total')) : $column->numeric(),
-            default => $column->limit(80),
-        };
+        if ($withCount) {
+            $summarizers[] = Count::make()->label('Count');
+        }
+
+        if ($withTotal && $field['type'] === 'number') {
+            $summarizers[] = Sum::make()->label('Total');
+        }
+
+        if ($summarizers !== []) {
+            $column->summarize($summarizers);
+        }
+
+        return $column;
     }
 
     protected function getHeaderActions(): array

@@ -20,7 +20,7 @@ app/Plugins/Freports/
 ├── FreportsPlugin.php            Filament panel plugin (registers resources)
 ├── FreportsServiceProvider.php   Loads migrations and views
 ├── database/migrations/          Plugin migrations (freports_* tables)
-├── Resources/views/              Blade views, namespace "freports::"
+├── views/                        Blade views, namespace "freports::"
 ├── Models/Report.php             Saved report (table: freports_reports)
 ├── Sources/SourceDiscovery.php   Finds report sources from panel resources
 ├── Query/ReportQueryBuilder.php  Table reports: select, joins, filters, sorts

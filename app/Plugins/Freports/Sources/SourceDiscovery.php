@@ -24,6 +24,12 @@ class SourceDiscovery
                 continue;
             }
 
+            // Only sources the current user can open in the panel.
+            // TODO: scheduled runs have no logged-in user; they will need discovery for a specific user.
+            if (! $resource::canViewAny()) {
+                continue;
+            }
+
             $modelClass = $resource::getModel();
 
             if (! is_subclass_of($modelClass, Model::class)) {

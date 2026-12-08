@@ -42,12 +42,32 @@ class ReportQueryBuilder
 
     /**
      * A fresh query for the source, with join tracking reset.
+     *
+     * Starts from the resource's query, so its conditions, joins and global scopes
+     * (tenancy included) carry into reports. Its selects, eager loads and orderings
+     * are removed, because the report controls the query's shape.
      */
     public function newQuery(array $source): Builder
     {
         $this->joins = [];
 
-        return $source['model']::query();
+        /** @var Builder $query */
+        $query = $source['resource']::getEloquentQuery();
+
+        $query->setEagerLoads([])->reorder();
+
+        // Drop resource-added columns (selects, withCount subselects) and their bindings
+        $query->setQuery($query->getQuery()->cloneWithout(['columns'])->cloneWithoutBindings(['select']));
+
+        // Resources often remove the soft-delete scope so trashed records can be filtered in;
+        // reports exclude trashed records
+        $model = $query->getModel();
+
+        if (in_array(SoftDeletes::class, class_uses_recursive($model), true)) {
+            $query->whereNull($model->getQualifiedDeletedAtColumn());
+        }
+
+        return $query;
     }
 
     /**

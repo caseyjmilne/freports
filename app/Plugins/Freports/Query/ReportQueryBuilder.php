@@ -2,6 +2,7 @@
 
 namespace App\Plugins\Freports\Query;
 
+use App\Plugins\Freports\Filters\RelativePeriod;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\SoftDeletes;
@@ -17,7 +18,7 @@ class ReportQueryBuilder
     public const OPERATORS = [
         'text' => ['equals', 'not_equals', 'contains', 'not_contains', 'starts_with', 'ends_with', 'is_empty', 'is_not_empty'],
         'number' => ['equals', 'not_equals', 'greater_than', 'greater_or_equal', 'less_than', 'less_or_equal', 'between', 'is_empty', 'is_not_empty'],
-        'date' => ['on', 'before', 'after', 'between', 'is_empty', 'is_not_empty'],
+        'date' => ['on', 'before', 'after', 'between', 'in_period', 'is_empty', 'is_not_empty'],
         'boolean' => ['is_true', 'is_false', 'is_empty', 'is_not_empty'],
         'enum' => ['equals', 'not_equals', 'in', 'is_empty', 'is_not_empty'],
     ];
@@ -201,6 +202,7 @@ class ReportQueryBuilder
             'before' => $query->whereDate($column, '<', Carbon::parse($value)->toDateString()),
             'after' => $query->whereDate($column, '>', Carbon::parse($value)->toDateString()),
             'between' => $this->applyBetween($query, $column, $type, (array) $value),
+            'in_period' => $this->applyPeriod($query, $column, $value),
             'is_empty' => $type === 'text'
                 ? $query->where(fn (Builder $q) => $q->whereNull($column)->orWhere($column, ''))
                 : $query->whereNull($column),
@@ -224,6 +226,19 @@ class ReportQueryBuilder
         }
 
         $query->whereBetween($column, [$from, $to]);
+    }
+
+    protected function applyPeriod(Builder $query, string $column, mixed $period): void
+    {
+        if (! is_string($period) || ! array_key_exists($period, RelativePeriod::PERIODS)) {
+            throw new InvalidArgumentException('Unknown period ['.(is_scalar($period) ? $period : gettype($period)).'].');
+        }
+
+        [$start, $end] = RelativePeriod::resolve($period, now());
+
+        // whereDate, not whereBetween: SQLite compares dates as strings
+        $query->whereDate($column, '>=', $start->toDateString())
+            ->whereDate($column, '<=', $end->toDateString());
     }
 
     protected function escapeLike(mixed $value): string

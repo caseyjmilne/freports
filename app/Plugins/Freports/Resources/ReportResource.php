@@ -3,6 +3,7 @@
 namespace App\Plugins\Freports\Resources;
 
 use App\Plugins\Freports\Charts\ChartData;
+use App\Plugins\Freports\Filters\RelativePeriod;
 use App\Plugins\Freports\Models\Report;
 use App\Plugins\Freports\Query\ReportQueryBuilder;
 use App\Plugins\Freports\Query\SummaryBuilder;
@@ -164,7 +165,11 @@ class ReportResource extends Resource
                             TextInput::make('value')
                                 ->label(fn (Get $get): string => $get('operator') === 'between' ? 'From' : 'Value')
                                 ->helperText(fn (Get $get): ?string => $get('operator') === 'in' ? 'Separate values with commas' : null)
-                                ->visible(fn (Get $get): bool => filled($get('operator')) && ! in_array($get('operator'), self::NO_VALUE_OPERATORS, true)),
+                                ->visible(fn (Get $get): bool => filled($get('operator')) && ! in_array($get('operator'), [...self::NO_VALUE_OPERATORS, 'in_period'], true)),
+                            Select::make('period')
+                                ->options(RelativePeriod::PERIODS)
+                                ->required()
+                                ->visible(fn (Get $get): bool => $get('operator') === 'in_period'),
                             TextInput::make('value_to')
                                 ->label('To')
                                 ->visible(fn (Get $get): bool => $get('operator') === 'between'),
@@ -258,7 +263,10 @@ class ReportResource extends Resource
         $type = static::fieldType($source, $field);
 
         return collect(ReportQueryBuilder::OPERATORS[$type] ?? [])
-            ->mapWithKeys(fn (string $operator): array => [$operator => Str::headline($operator)])
+            ->mapWithKeys(fn (string $operator): array => [$operator => match ($operator) {
+                'in_period' => 'Is in period',
+                default => Str::headline($operator),
+            }])
             ->all();
     }
 
@@ -276,6 +284,7 @@ class ReportResource extends Resource
                 $definition['value'] = match ($operator) {
                     'between' => [$filter['value'] ?? null, $filter['value_to'] ?? null],
                     'in' => array_map('trim', explode(',', (string) ($filter['value'] ?? ''))),
+                    'in_period' => $filter['period'] ?? null,
                     default => $filter['value'] ?? null,
                 };
             }
@@ -322,6 +331,7 @@ class ReportResource extends Resource
             return match ($filter['operator']) {
                 'between' => [...$filter, 'value' => $value[0] ?? null, 'value_to' => $value[1] ?? null],
                 'in' => [...$filter, 'value' => implode(', ', (array) $value)],
+                'in_period' => [...$filter, 'value' => null, 'period' => $value],
                 default => $filter,
             };
         })->all();

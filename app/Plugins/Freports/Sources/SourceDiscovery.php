@@ -3,28 +3,27 @@
 namespace App\Plugins\Freports\Sources;
 
 use Filament\Panel;
-use Filament\Resources\Resource;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasOne;
+use Illuminate\Database\Eloquent\Relations\MorphTo;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
+use ReflectionClass;
+use ReflectionMethod;
+use ReflectionNamedType;
 
 class SourceDiscovery
 {
-    /**
-     * @return array<string, array{
-     *     key: string,
-     *     label: string,
-     *     resource: class-string<Resource>,
-     *     model: class-string<Model>,
-     *     table: string,
-     *     fields: array<string, array{name: string, label: string, type: string, nullable: bool}>
-     * }>
-     */
-    public function discover(Panel $panel): array
+    public function discover(Panel $panel, int $maxDepth = 2): array
     {
         $sources = [];
 
         foreach ($panel->getResources() as $resource) {
+            if (Str::startsWith($resource, 'App\\Plugins\\Freports\\')) {
+                continue;
+            }
+
             $modelClass = $resource::getModel();
 
             if (! is_subclass_of($modelClass, Model::class)) {
@@ -33,7 +32,6 @@ class SourceDiscovery
 
             /** @var Model $model */
             $model = new $modelClass;
-            $table = $model->getTable();
             $key = Str::kebab(class_basename($modelClass));
 
             $sources[$key] = [
@@ -41,8 +39,8 @@ class SourceDiscovery
                 'label' => $resource::getTitleCasePluralModelLabel(),
                 'resource' => $resource,
                 'model' => $modelClass,
-                'table' => $table,
-                'fields' => $this->fields($model, $table),
+                'table' => $model->getTable(),
+                'fields' => $this->fields($model, $maxDepth),
             ];
         }
 
@@ -50,15 +48,46 @@ class SourceDiscovery
     }
 
     /**
-     * @return array<string, array{name: string, label: string, type: string, nullable: bool}>
+     * Columns of the model, plus columns of related models up to $depthRemaining levels away.
      */
-    protected function fields(Model $model, string $table): array
+    protected function fields(Model $model, int $depthRemaining, string $prefix = '', string $labelPrefix = ''): array
+    {
+        $fields = [];
+
+        foreach ($this->columns($model) as $name => $field) {
+            $path = $prefix.$name;
+
+            $fields[$path] = [
+                ...$field,
+                'name' => $path,
+                'label' => $labelPrefix.$field['label'],
+            ];
+        }
+
+        if ($depthRemaining > 0) {
+            foreach ($this->relations($model) as $relationName => $related) {
+                $fields += $this->fields(
+                    $related,
+                    $depthRemaining - 1,
+                    $prefix.$relationName.'.',
+                    $labelPrefix.Str::headline($relationName).' → ',
+                );
+            }
+        }
+
+        return $fields;
+    }
+
+    /**
+     * @return array<string, array{label: string, type: string, nullable: bool}>
+     */
+    protected function columns(Model $model): array
     {
         $hidden = $model->getHidden();
         $casts = $model->getCasts();
-        $fields = [];
+        $columns = [];
 
-        foreach (Schema::connection($model->getConnectionName())->getColumns($table) as $column) {
+        foreach (Schema::connection($model->getConnectionName())->getColumns($model->getTable()) as $column) {
             $name = $column['name'];
 
             // Never expose hidden attributes (passwords, tokens, etc.)
@@ -66,15 +95,48 @@ class SourceDiscovery
                 continue;
             }
 
-            $fields[$name] = [
-                'name' => $name,
+            $columns[$name] = [
                 'label' => Str::headline($name),
                 'type' => $this->normalizeType($column, $casts[$name] ?? null),
                 'nullable' => (bool) $column['nullable'],
             ];
         }
 
-        return $fields;
+        return $columns;
+    }
+
+    /**
+     * Single-record relationships with a declared return type.
+     *
+     * @return array<string, Model>
+     */
+    protected function relations(Model $model): array
+    {
+        $relations = [];
+
+        foreach ((new ReflectionClass($model))->getMethods(ReflectionMethod::IS_PUBLIC) as $method) {
+            if ($method->isStatic() || $method->getNumberOfParameters() > 0) {
+                continue;
+            }
+
+            $type = $method->getReturnType();
+
+            if (! $type instanceof ReflectionNamedType || $type->isBuiltin()) {
+                continue;
+            }
+
+            $returnClass = $type->getName();
+
+            $isSingle = is_a($returnClass, BelongsTo::class, true) || is_a($returnClass, HasOne::class, true);
+
+            if (! $isSingle || is_a($returnClass, MorphTo::class, true)) {
+                continue;
+            }
+
+            $relations[$method->getName()] = $model->{$method->getName()}()->getRelated();
+        }
+
+        return $relations;
     }
 
     protected function normalizeType(array $column, ?string $cast): string

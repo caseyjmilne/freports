@@ -3,6 +3,7 @@
 namespace App\Plugins\Freports;
 
 use Filament\Contracts\Plugin;
+use App\Plugins\Freports\Resources\ReportResource;
 use Filament\Panel;
 
 class FreportsPlugin implements Plugin
@@ -20,7 +21,7 @@ class FreportsPlugin implements Plugin
     public function register(Panel $panel): void
     {
         $panel->resources([
-            // Resources\ReportResource::class,
+            ReportResource::class,
         ]);
     }
 

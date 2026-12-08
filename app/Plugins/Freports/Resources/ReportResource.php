@@ -1,0 +1,233 @@
+<?php
+
+namespace App\Plugins\Freports\Resources;
+
+use App\Plugins\Freports\Models\Report;
+use App\Plugins\Freports\Query\ReportQueryBuilder;
+use App\Plugins\Freports\Resources\ReportResource\Pages\CreateReport;
+use App\Plugins\Freports\Resources\ReportResource\Pages\EditReport;
+use App\Plugins\Freports\Resources\ReportResource\Pages\ListReports;
+use App\Plugins\Freports\Resources\ReportResource\Pages\ViewReport;
+use App\Plugins\Freports\Sources\SourceDiscovery;
+use BackedEnum;
+use Filament\Actions\DeleteAction;
+use Filament\Actions\EditAction;
+use Filament\Actions\ViewAction;
+use Filament\Facades\Filament;
+use Filament\Forms\Components\CheckboxList;
+use Filament\Forms\Components\Repeater;
+use Filament\Forms\Components\Select;
+use Filament\Forms\Components\Textarea;
+use Filament\Forms\Components\TextInput;
+use Filament\Resources\Resource;
+use Filament\Schemas\Components\Section;
+use Filament\Schemas\Components\Utilities\Get;
+use Filament\Schemas\Components\Utilities\Set;
+use Filament\Schemas\Schema;
+use Filament\Support\Icons\Heroicon;
+use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Str;
+
+class ReportResource extends Resource
+{
+    protected static ?string $model = Report::class;
+
+    protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedDocumentChartBar;
+
+    protected const NO_VALUE_OPERATORS = ['is_empty', 'is_not_empty', 'is_true', 'is_false'];
+
+    public static function form(Schema $schema): Schema
+    {
+        $hasSource = fn (Get $get): bool => filled($get('source'));
+
+        return $schema
+            ->columns(1)
+            ->components([
+                Section::make('Details')->schema([
+                    TextInput::make('name')->required()->maxLength(255),
+                    Textarea::make('description')->rows(2),
+                    Select::make('source')
+                        ->options(collect(static::sources())->mapWithKeys(fn (array $source): array => [$source['key'] => $source['label']]))
+                        ->required()
+                        ->live()
+                        ->afterStateUpdated(function (Set $set): void {
+                            $set('columns', []);
+                            $set('totals', []);
+                            $set('filters', []);
+                            $set('sorts', []);
+                        }),
+                ]),
+
+                Section::make('Columns')->visible($hasSource)->schema([
+                    CheckboxList::make('columns')
+                        ->hiddenLabel()
+                        ->options(fn (Get $get): array => static::fieldOptions($get('source')))
+                        ->required()
+                        ->columns(3),
+                    CheckboxList::make('totals')
+                        ->label('Show totals for')
+                        ->options(fn (Get $get): array => static::fieldOptions($get('source'), 'number'))
+                        ->columns(3),
+                ]),
+
+                Section::make('Filters')->visible($hasSource)->schema([
+                    Repeater::make('filters')
+                        ->hiddenLabel()
+                        ->schema([
+                            Select::make('field')
+                                ->options(fn (Get $get): array => static::fieldOptions($get('../../source')))
+                                ->required()
+                                ->live()
+                                ->afterStateUpdated(fn (Set $set) => $set('operator', null)),
+                            Select::make('operator')
+                                ->options(fn (Get $get): array => static::operatorOptions($get('../../source'), $get('field')))
+                                ->required()
+                                ->live(),
+                            TextInput::make('value')
+                                ->label(fn (Get $get): string => $get('operator') === 'between' ? 'From' : 'Value')
+                                ->helperText(fn (Get $get): ?string => $get('operator') === 'in' ? 'Separate values with commas' : null)
+                                ->visible(fn (Get $get): bool => filled($get('operator')) && ! in_array($get('operator'), self::NO_VALUE_OPERATORS, true)),
+                            TextInput::make('value_to')
+                                ->label('To')
+                                ->visible(fn (Get $get): bool => $get('operator') === 'between'),
+                        ])
+                        ->columns(4)
+                        ->defaultItems(0)
+                        ->addActionLabel('Add filter'),
+                ]),
+
+                Section::make('Sorting')->visible($hasSource)->schema([
+                    Repeater::make('sorts')
+                        ->hiddenLabel()
+                        ->schema([
+                            Select::make('field')
+                                ->options(fn (Get $get): array => static::fieldOptions($get('../../source')))
+                                ->required(),
+                            Select::make('direction')
+                                ->options(['asc' => 'Ascending', 'desc' => 'Descending'])
+                                ->default('asc')
+                                ->required(),
+                        ])
+                        ->columns(2)
+                        ->defaultItems(0)
+                        ->maxItems(3)
+                        ->addActionLabel('Add sort'),
+                ]),
+            ]);
+    }
+
+    public static function table(Table $table): Table
+    {
+        return $table
+            ->columns([
+                TextColumn::make('name')->searchable()->sortable(),
+                TextColumn::make('source')
+                    ->formatStateUsing(fn (string $state): string => static::sources()[$state]['label'] ?? $state),
+                TextColumn::make('updated_at')->dateTime()->sortable(),
+            ])
+            ->recordActions([
+                ViewAction::make(),
+                EditAction::make(),
+                DeleteAction::make(),
+            ]);
+    }
+
+    public static function getEloquentQuery(): Builder
+    {
+        return parent::getEloquentQuery()->ownedBy(auth()->id());
+    }
+
+    public static function getPages(): array
+    {
+        return [
+            'index' => ListReports::route('/'),
+            'create' => CreateReport::route('/create'),
+            'view' => ViewReport::route('/{record}'),
+            'edit' => EditReport::route('/{record}/edit'),
+        ];
+    }
+
+    public static function sources(): array
+    {
+        return once(fn (): array => app(SourceDiscovery::class)->discover(Filament::getCurrentOrDefaultPanel()));
+    }
+
+    protected static function fieldOptions(?string $source, ?string $type = null): array
+    {
+        return collect(static::sources()[$source]['fields'] ?? [])
+            ->when($type, fn ($fields) => $fields->where('type', $type))
+            ->mapWithKeys(fn (array $field): array => [$field['name'] => $field['label']])
+            ->all();
+    }
+
+    protected static function operatorOptions(?string $source, ?string $field): array
+    {
+        $type = static::sources()[$source]['fields'][$field]['type'] ?? null;
+
+        return collect(ReportQueryBuilder::OPERATORS[$type] ?? [])
+            ->mapWithKeys(fn (string $operator): array => [$operator => Str::headline($operator)])
+            ->all();
+    }
+
+    /**
+     * Form state → database record.
+     */
+    public static function toRecordData(array $data): array
+    {
+        $filters = collect($data['filters'] ?? [])->values()->map(function (array $filter): array {
+            $operator = $filter['operator'];
+
+            $definition = ['field' => $filter['field'], 'operator' => $operator];
+
+            if (! in_array($operator, self::NO_VALUE_OPERATORS, true)) {
+                $definition['value'] = match ($operator) {
+                    'between' => [$filter['value'] ?? null, $filter['value_to'] ?? null],
+                    'in' => array_map('trim', explode(',', (string) ($filter['value'] ?? ''))),
+                    default => $filter['value'] ?? null,
+                };
+            }
+
+            return $definition;
+        })->all();
+
+        return [
+            'name' => $data['name'],
+            'description' => $data['description'] ?? null,
+            'source' => $data['source'],
+            'definition' => [
+                'columns' => array_values($data['columns'] ?? []),
+                'totals' => array_values($data['totals'] ?? []),
+                'filters' => $filters,
+                'sorts' => collect($data['sorts'] ?? [])->values()->all(),
+            ],
+        ];
+    }
+
+    /**
+     * Database record → form state.
+     */
+    public static function toFormData(array $data): array
+    {
+        $definition = $data['definition'] ?? [];
+
+        $filters = collect($definition['filters'] ?? [])->map(function (array $filter): array {
+            $value = $filter['value'] ?? null;
+
+            return match ($filter['operator']) {
+                'between' => [...$filter, 'value' => $value[0] ?? null, 'value_to' => $value[1] ?? null],
+                'in' => [...$filter, 'value' => implode(', ', (array) $value)],
+                default => $filter,
+            };
+        })->all();
+
+        return [
+            ...$data,
+            'columns' => $definition['columns'] ?? [],
+            'totals' => $definition['totals'] ?? [],
+            'filters' => $filters,
+            'sorts' => $definition['sorts'] ?? [],
+        ];
+    }
+}

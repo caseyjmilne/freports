@@ -4,8 +4,8 @@ namespace Database\Seeders;
 
 use App\Models\Category;
 use App\Models\Post;
+use Carbon\CarbonInterface;
 use Illuminate\Database\Seeder;
-use Illuminate\Support\Carbon;
 
 /**
  * Demo posts spread across categories and the last six months, for testing summary reports and charts.
@@ -53,7 +53,7 @@ class PostSeeder extends Seeder
         mt_srand();
     }
 
-    protected function randomDate(): Carbon
+    protected function randomDate(): CarbonInterface
     {
         return now()
             ->startOfMonth()

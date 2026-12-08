@@ -41,6 +41,8 @@ class ReportResource extends Resource
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedDocumentChartBar;
 
+    protected const DEFAULT_COLUMN_LIMIT = 6;
+
     protected const NO_VALUE_OPERATORS = ['is_empty', 'is_not_empty', 'is_true', 'is_false'];
 
     public const TYPES = [
@@ -306,7 +308,8 @@ class ReportResource extends Resource
     }
 
     /**
-     * Fields of the source's own model (no relationship fields), without the primary key.
+     * Up to DEFAULT_COLUMN_LIMIT fields of the source's own model, in table order. Skips
+     * relationship fields, the primary key, foreign keys and timestamps.
      *
      * @return list<string>
      */
@@ -320,10 +323,15 @@ class ReportResource extends Resource
 
         $keyName = (new $source['model'])->getKeyName();
 
-        return array_values(array_filter(
+        $fields = array_filter(
             array_keys($source['fields']),
-            fn (string $field): bool => ! str_contains($field, '.') && $field !== $keyName,
-        ));
+            fn (string $field): bool => ! str_contains($field, '.')
+                && $field !== $keyName
+                && ! str_ends_with($field, '_id')
+                && ! in_array($field, ['created_at', 'updated_at', 'deleted_at'], true),
+        );
+
+        return array_slice(array_values($fields), 0, self::DEFAULT_COLUMN_LIMIT);
     }
 
     /**

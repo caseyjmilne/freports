@@ -7,6 +7,7 @@ use App\Plugins\Freports\Export\ReportExporter;
 use App\Plugins\Freports\Query\ReportQueryBuilder;
 use App\Plugins\Freports\Query\SummaryBuilder;
 use App\Plugins\Freports\Resources\ReportResource;
+use App\Plugins\Freports\Support\ColumnStyler;
 use App\Plugins\Freports\Support\ReportDefinition;
 use App\Plugins\Freports\Support\ValueFormatter;
 use App\Plugins\Freports\Widgets\ReportChartWidget;
@@ -248,13 +249,17 @@ class ViewReport extends Page implements HasTable
     {
         $name = ReportQueryBuilder::alias($field['name']);
 
-        $column = $field['type'] === 'boolean'
-            ? IconColumn::make($name)->boolean()
-            : TextColumn::make($name);
+        // Booleans stay icons unless shown as a badge, then they read "Yes" / "No"
+        $column = match (true) {
+            $field['type'] === 'boolean' && ($format['badge'] ?? false) => TextColumn::make($name)
+                ->formatStateUsing(fn (mixed $state): string => ColumnStyler::badgeKey($state, 'boolean')),
+            $field['type'] === 'boolean' => IconColumn::make($name)->boolean(),
+            default => TextColumn::make($name),
+        };
 
         $column->label($label);
 
-        if ($column instanceof TextColumn) {
+        if ($column instanceof TextColumn && $field['type'] !== 'boolean') {
             match ($field['type']) {
                 'date' => $column->formatStateUsing(fn (mixed $state): string => ValueFormatter::display($state, 'date', $format)),
                 'number' => $column
@@ -275,7 +280,7 @@ class ViewReport extends Page implements HasTable
             $column->summarize($sum);
         }
 
-        return $column;
+        return ColumnStyler::apply($column, $field, $format);
     }
 
     // Header widgets

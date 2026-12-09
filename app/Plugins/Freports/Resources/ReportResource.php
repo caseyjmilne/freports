@@ -12,6 +12,7 @@ use App\Plugins\Freports\Resources\ReportResource\Pages\EditReport;
 use App\Plugins\Freports\Resources\ReportResource\Pages\ListReports;
 use App\Plugins\Freports\Resources\ReportResource\Pages\ViewReport;
 use App\Plugins\Freports\Sources\SourceDiscovery;
+use App\Plugins\Freports\Support\ColumnStyler;
 use App\Plugins\Freports\Support\ReportDefinition;
 use App\Plugins\Freports\Support\ValueFormatter;
 use BackedEnum;
@@ -27,6 +28,7 @@ use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
 use Filament\Resources\Resource;
+use Filament\Schemas\Components\Fieldset;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
@@ -138,47 +140,118 @@ class ReportResource extends Resource
                                 ->collapsed()
                                 ->compact()
                                 ->columnSpanFull()
-                                ->columns(3)
-                                ->visible(fn (Get $get): bool => in_array(static::fieldType($get('../../source'), $get('field')), ['number', 'date'], true))
                                 ->schema([
-                                    // Number
-                                    Select::make('format.decimals')
-                                        ->label('Decimals')
-                                        ->options(array_combine(range(0, 6), array_map('strval', range(0, 6))))
-                                        ->placeholder('Automatic')
-                                        ->visible(fn (Get $get): bool => static::fieldType($get('../../source'), $get('field')) === 'number'),
-                                    Toggle::make('format.thousands')
-                                        ->label('Thousands separator')
-                                        ->default(true)
-                                        ->inline(false)
-                                        ->visible(fn (Get $get): bool => static::fieldType($get('../../source'), $get('field')) === 'number'),
-                                    Select::make('format.divide_by')
-                                        ->label('Divide by')
-                                        ->options(array_combine(ValueFormatter::DIVIDE_BY, array_map('strval', ValueFormatter::DIVIDE_BY)))
-                                        ->placeholder('None')
-                                        ->visible(fn (Get $get): bool => static::fieldType($get('../../source'), $get('field')) === 'number'),
-                                    TextInput::make('format.prefix')
-                                        ->label('Prefix')
-                                        ->maxLength(10)
-                                        ->visible(fn (Get $get): bool => static::fieldType($get('../../source'), $get('field')) === 'number'),
-                                    TextInput::make('format.suffix')
-                                        ->label('Suffix')
-                                        ->maxLength(10)
-                                        ->visible(fn (Get $get): bool => static::fieldType($get('../../source'), $get('field')) === 'number'),
-                                    // Date
-                                    Select::make('format.date')
-                                        ->label('Display')
-                                        ->options(ValueFormatter::DATE_PRESETS)
-                                        ->placeholder('Date and time')
-                                        ->live()
-                                        ->visible(fn (Get $get): bool => static::fieldType($get('../../source'), $get('field')) === 'date'),
-                                    TextInput::make('format.custom')
-                                        ->label('Custom format')
-                                        ->maxLength(30)
-                                        ->required()
-                                        ->helperText('PHP date format, e.g. "M j, Y" shows Dec 9, 2026')
-                                        ->visible(fn (Get $get): bool => static::fieldType($get('../../source'), $get('field')) === 'date'
-                                            && $get('format.date') === 'custom'),
+                                    Fieldset::make('Number')
+                                        ->columns(3)
+                                        ->visible(fn (Get $get): bool => static::columnType($get) === 'number')
+                                        ->schema([
+                                            Select::make('format.decimals')
+                                                ->label('Decimals')
+                                                ->options(array_combine(range(0, 6), array_map('strval', range(0, 6))))
+                                                ->placeholder('Automatic')
+                                                ->visible(fn (Get $get): bool => static::fieldType($get('../../source'), $get('field')) === 'number'),
+                                            Toggle::make('format.thousands')
+                                                ->label('Thousands separator')
+                                                ->default(true)
+                                                ->inline(false)
+                                                ->visible(fn (Get $get): bool => static::fieldType($get('../../source'), $get('field')) === 'number'),
+                                            Select::make('format.divide_by')
+                                                ->label('Divide by')
+                                                ->options(array_combine(ValueFormatter::DIVIDE_BY, array_map('strval', ValueFormatter::DIVIDE_BY)))
+                                                ->placeholder('None')
+                                                ->visible(fn (Get $get): bool => static::fieldType($get('../../source'), $get('field')) === 'number'),
+                                        ]),
+                                    Fieldset::make('Date')
+                                        ->columns(3)
+                                        ->visible(fn (Get $get): bool => static::columnType($get) === 'date')
+                                        ->schema([
+                                            Select::make('format.date')
+                                                ->label('Display')
+                                                ->options(ValueFormatter::DATE_PRESETS)
+                                                ->placeholder('Date and time')
+                                                ->live()
+                                                ->visible(fn (Get $get): bool => static::fieldType($get('../../source'), $get('field')) === 'date'),
+                                            TextInput::make('format.custom')
+                                                ->label('Custom format')
+                                                ->maxLength(30)
+                                                ->required()
+                                                ->helperText('PHP date format, e.g. "M j, Y" shows Dec 9, 2026')
+                                                ->visible(fn (Get $get): bool => static::fieldType($get('../../source'), $get('field')) === 'date'
+                                                    && $get('format.date') === 'custom'),
+                                        ]),
+                                    // One prefix/suffix pair for numbers and text, so no two fields share a state path
+                                    Fieldset::make('Text')
+                                        ->label(fn (Get $get): string => static::columnType($get) === 'number' ? 'Prefix and suffix' : 'Text')
+                                        ->columns(3)
+                                        ->visible(fn (Get $get): bool => in_array(static::columnType($get), [...ColumnStyler::TEXT_TYPES, 'number'], true))
+                                        ->schema([
+                                            TextInput::make('format.limit')
+                                                ->label('Limit (characters)')
+                                                ->numeric()
+                                                ->integer()
+                                                ->minValue(1)
+                                                ->placeholder('80')
+                                                ->visible(fn (Get $get): bool => in_array(static::columnType($get), ColumnStyler::TEXT_TYPES, true)),
+                                            TextInput::make('format.prefix')
+                                                ->label('Prefix')
+                                                ->maxLength(10),
+                                            TextInput::make('format.suffix')
+                                                ->label('Suffix')
+                                                ->maxLength(10),
+                                        ]),
+                                    Fieldset::make('Style')
+                                        ->columns(3)
+                                        ->schema([
+                                            Select::make('format.color')
+                                                ->label('Color')
+                                                ->options(ColumnStyler::COLORS)
+                                                ->placeholder('Default'),
+                                            Select::make('format.size')
+                                                ->label('Size')
+                                                ->options(ColumnStyler::SIZES)
+                                                ->placeholder('Default'),
+                                            Select::make('format.weight')
+                                                ->label('Weight')
+                                                ->options(ColumnStyler::WEIGHTS)
+                                                ->placeholder('Default'),
+                                            Select::make('format.icon')
+                                                ->label('Icon')
+                                                ->options(fn (): array => ColumnStyler::iconOptions())
+                                                ->searchable()
+                                                ->placeholder('None')
+                                                ->live(),
+                                            Select::make('format.icon_position')
+                                                ->label('Icon position')
+                                                ->options(ColumnStyler::ICON_POSITIONS)
+                                                ->placeholder('Before')
+                                                ->visible(fn (Get $get): bool => filled($get('format.icon'))),
+                                            Toggle::make('format.copyable')
+                                                ->label('Copy on click')
+                                                ->inline(false),
+                                        ]),
+                                    Fieldset::make('Badge')
+                                        ->columns(1)
+                                        ->visible(fn (Get $get): bool => in_array(static::columnType($get), ColumnStyler::BADGE_TYPES, true))
+                                        ->schema([
+                                            Toggle::make('format.badge')
+                                                ->label('Show as badge')
+                                                ->helperText('Values without a colour below use the Style colour, or gray.')
+                                                ->live(),
+                                            Repeater::make('format.badge_colors')
+                                                ->label('Badge colours')
+                                                ->schema([
+                                                    TextInput::make('value')
+                                                        ->required()
+                                                        ->maxLength(255),
+                                                    Select::make('color')
+                                                        ->options(ColumnStyler::COLORS)
+                                                        ->required(),
+                                                ])
+                                                ->columns(2)
+                                                ->defaultItems(0)
+                                                ->addActionLabel('Add value')
+                                                ->visible(fn (Get $get): bool => (bool) $get('format.badge')),
+                                        ]),
                                 ]),
                         ])
                         ->columns(2)
@@ -424,22 +497,62 @@ class ReportResource extends Resource
      */
     protected static function columnFormat(?string $source, string $field, array $format): array
     {
-        $format = match (static::fieldType($source, $field)) {
+        $type = static::fieldType($source, $field);
+        $text = fn (string $key): ?string => filled($format[$key] ?? null) ? trim((string) $format[$key]) : null;
+
+        $typed = match ($type) {
             'number' => [
                 'decimals' => is_numeric($format['decimals'] ?? null) ? (int) $format['decimals'] : null,
                 'thousands' => array_key_exists('thousands', $format) ? (bool) $format['thousands'] : null,
-                'prefix' => $format['prefix'] ?? null,
-                'suffix' => $format['suffix'] ?? null,
+                'prefix' => $text('prefix'),
+                'suffix' => $text('suffix'),
                 'divide_by' => is_numeric($format['divide_by'] ?? null) ? (int) $format['divide_by'] : null,
             ],
             'date' => [
                 'date' => $format['date'] ?? null,
-                'custom' => ($format['date'] ?? null) === 'custom' ? ($format['custom'] ?? null) : null,
+                'custom' => ($format['date'] ?? null) === 'custom' ? $text('custom') : null,
+            ],
+            'text', 'enum' => [
+                'limit' => is_numeric($format['limit'] ?? null) && (int) $format['limit'] > 0 ? (int) $format['limit'] : null,
+                'prefix' => $text('prefix'),
+                'suffix' => $text('suffix'),
             ],
             default => [],
         };
 
-        return array_filter($format, fn (mixed $value): bool => $value !== null && $value !== '');
+        $icon = $text('icon');
+
+        $style = [
+            'icon' => $icon,
+            'icon_position' => $icon !== null ? ($format['icon_position'] ?? null) : null,
+            'color' => $format['color'] ?? null,
+            'size' => $format['size'] ?? null,
+            'weight' => $format['weight'] ?? null,
+            // Off is the default, so only "on" is stored
+            'copyable' => ($format['copyable'] ?? false) ? true : null,
+        ];
+
+        $badge = [];
+
+        if (in_array($type, ColumnStyler::BADGE_TYPES, true) && ($format['badge'] ?? false)) {
+            $pairs = collect($format['badge_colors'] ?? [])
+                ->filter(fn (mixed $pair): bool => is_array($pair) && filled($pair['value'] ?? null) && filled($pair['color'] ?? null))
+                ->map(fn (array $pair): array => ['value' => trim((string) $pair['value']), 'color' => $pair['color']])
+                ->values()
+                ->all();
+
+            $badge = ['badge' => true, 'badge_colors' => $pairs === [] ? null : $pairs];
+        }
+
+        return array_filter([...$typed, ...$style, ...$badge], fn (mixed $value): bool => $value !== null && $value !== '');
+    }
+
+    /**
+     * The field type of the column row being edited (inside the columns repeater).
+     */
+    protected static function columnType(Get $get): ?string
+    {
+        return static::fieldType($get('../../source'), $get('field'));
     }
 
     protected static function fieldType(?string $source, ?string $field): ?string

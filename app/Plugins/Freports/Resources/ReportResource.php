@@ -169,7 +169,7 @@ class ReportResource extends Resource
                                             Select::make('format.date')
                                                 ->label('Display')
                                                 ->options(ValueFormatter::DATE_PRESETS)
-                                                ->placeholder('Date and time')
+                                                ->placeholder('Default')
                                                 ->live()
                                                 ->visible(fn (Get $get): bool => static::fieldType($get('../../source'), $get('field')) === 'date'),
                                             TextInput::make('format.custom')

@@ -6,15 +6,13 @@ use App\Plugins\Freports\Models\Report;
 use App\Plugins\Freports\Query\ReportQueryBuilder;
 use App\Plugins\Freports\Query\SummaryBuilder;
 use App\Plugins\Freports\Support\ReportDefinition;
-use BackedEnum;
-use DateTimeInterface;
+use App\Plugins\Freports\Support\ValueFormatter;
 use InvalidArgumentException;
 use OpenSpout\Common\Entity\Row;
 use OpenSpout\Writer\CSV\Writer as CsvWriter;
 use OpenSpout\Writer\WriterInterface;
 use OpenSpout\Writer\XLSX\Writer as XlsxWriter;
 use Symfony\Component\HttpFoundation\StreamedResponse;
-use UnitEnum;
 
 class ReportExporter
 {
@@ -79,17 +77,18 @@ class ReportExporter
 
         // Exports include the group field as the first column so rows stay meaningful
         if ($groupBy && ! in_array($groupBy, array_column($columns, 'field'), true)) {
-            array_unshift($columns, ['field' => $groupBy, 'label' => null]);
+            array_unshift($columns, ['field' => $groupBy, 'label' => null, 'format' => []]);
         }
 
         $fields = array_column($columns, 'field');
+        $formats = array_column($columns, 'format', 'field');
 
         $query = $this->builder->build($source, $definition);
 
         // Chunked iteration needs a stable order (the builder already orders by the group first)
         $query->orderBy($query->getModel()->getQualifiedKeyName());
 
-        return response()->streamDownload(function () use ($format, $query, $columns, $fields, $source, $groupBy, $totalFields): void {
+        return response()->streamDownload(function () use ($format, $query, $columns, $fields, $formats, $source, $groupBy, $totalFields): void {
             $writer = $this->makeWriter($format);
             $writer->openToFile('php://output');
 
@@ -111,7 +110,7 @@ class ReportExporter
 
                     // Group changed: close off the previous group with its summary row
                     if ($groupCount > 0 && $group !== $currentGroup) {
-                        $writer->addRow($this->summaryRow($fields, $this->groupLabel($currentGroup), $groupCount, $groupSums));
+                        $writer->addRow($this->summaryRow($fields, $formats, $this->groupLabel($currentGroup), $groupCount, $groupSums));
                         $groupCount = 0;
                         $groupSums = array_fill_keys($totalFields, 0);
                     }
@@ -120,9 +119,10 @@ class ReportExporter
                 }
 
                 $writer->addRow(Row::fromValues(array_map(
-                    fn (string $name): mixed => $this->formatValue(
+                    fn (string $name): mixed => ValueFormatter::export(
                         $model->getAttribute(ReportQueryBuilder::alias($name)),
                         $source['fields'][$name]['type'],
+                        $formats[$name] ?? [],
                     ),
                     $fields,
                 )));
@@ -139,12 +139,12 @@ class ReportExporter
 
             // Summary for the last group
             if ($groupAlias !== null && $groupCount > 0) {
-                $writer->addRow($this->summaryRow($fields, $this->groupLabel($currentGroup), $groupCount, $groupSums));
+                $writer->addRow($this->summaryRow($fields, $formats, $this->groupLabel($currentGroup), $groupCount, $groupSums));
             }
 
             // Grand total row
             if ($groupAlias !== null || $totalFields !== []) {
-                $writer->addRow($this->summaryRow($fields, 'Total', $grandCount, $grandSums));
+                $writer->addRow($this->summaryRow($fields, $formats, 'Total', $grandCount, $grandSums));
             }
 
             $writer->close();
@@ -155,15 +155,16 @@ class ReportExporter
      * A summary line: "<label>: <n> records" in the first cell, sums under their columns.
      *
      * @param  list<string>  $fields
+     * @param  array<string, array<string, mixed>>  $formats  Column format per field
      * @param  array<string, float>  $sums
      */
-    protected function summaryRow(array $fields, string $label, int $count, array $sums): Row
+    protected function summaryRow(array $fields, array $formats, string $label, int $count, array $sums): Row
     {
         $values = [];
 
         foreach (array_values($fields) as $index => $name) {
             $values[] = match (true) {
-                array_key_exists($name, $sums) => $sums[$name],
+                array_key_exists($name, $sums) => ValueFormatter::export($sums[$name], 'number', $formats[$name] ?? []),
                 $index === 0 => $label.': '.$count.' '.str('record')->plural($count),
                 default => '',
             };
@@ -180,17 +181,5 @@ class ReportExporter
     protected function makeWriter(string $format): WriterInterface
     {
         return $format === 'xlsx' ? new XlsxWriter : new CsvWriter;
-    }
-
-    protected function formatValue(mixed $value, string $type): mixed
-    {
-        return match (true) {
-            $value === null => '',
-            $value instanceof DateTimeInterface => $value->format('Y-m-d H:i:s'),
-            $value instanceof BackedEnum => $value->value,
-            $value instanceof UnitEnum => $value->name,
-            $type === 'boolean' => $value ? 'Yes' : 'No',
-            default => $value,
-        };
     }
 }

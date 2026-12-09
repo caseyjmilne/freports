@@ -12,8 +12,8 @@ class ReportDefinitionTest extends TestCase
         $definition = ['columns' => ['title', 'category.name']];
 
         $this->assertSame([
-            ['field' => 'title', 'label' => null],
-            ['field' => 'category.name', 'label' => null],
+            ['field' => 'title', 'label' => null, 'format' => []],
+            ['field' => 'category.name', 'label' => null, 'format' => []],
         ], ReportDefinition::columns($definition));
         $this->assertSame(['title', 'category.name'], ReportDefinition::columnFields($definition));
     }
@@ -21,8 +21,8 @@ class ReportDefinitionTest extends TestCase
     public function test_new_shape_passes_through_unchanged(): void
     {
         $columns = [
-            ['field' => 'title', 'label' => 'Post title'],
-            ['field' => 'category.name', 'label' => null],
+            ['field' => 'title', 'label' => 'Post title', 'format' => []],
+            ['field' => 'price', 'label' => null, 'format' => ['decimals' => 2, 'prefix' => '$']],
         ];
 
         $this->assertSame($columns, ReportDefinition::columns(['columns' => $columns]));
@@ -37,9 +37,9 @@ class ReportDefinitionTest extends TestCase
         ]];
 
         $this->assertSame([
-            ['field' => 'title', 'label' => null],
-            ['field' => 'category.name', 'label' => 'Category'],
-            ['field' => 'published_at', 'label' => null],
+            ['field' => 'title', 'label' => null, 'format' => []],
+            ['field' => 'category.name', 'label' => 'Category', 'format' => []],
+            ['field' => 'published_at', 'label' => null, 'format' => []],
         ], ReportDefinition::columns($definition));
     }
 

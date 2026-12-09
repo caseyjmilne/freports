@@ -13,6 +13,7 @@ use App\Plugins\Freports\Resources\ReportResource\Pages\ListReports;
 use App\Plugins\Freports\Resources\ReportResource\Pages\ViewReport;
 use App\Plugins\Freports\Sources\SourceDiscovery;
 use App\Plugins\Freports\Support\ReportDefinition;
+use App\Plugins\Freports\Support\ValueFormatter;
 use BackedEnum;
 use Filament\Actions\Action;
 use Filament\Actions\DeleteAction;
@@ -24,6 +25,7 @@ use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\Toggle;
 use Filament\Resources\Resource;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Utilities\Get;
@@ -125,11 +127,59 @@ class ReportResource extends Resource
                                 ->options(fn (Get $get): array => static::fieldOptions($get('../../source')))
                                 ->required()
                                 ->distinct()
-                                ->live(),
+                                ->live()
+                                ->afterStateUpdated(fn (Set $set) => $set('format', static::defaultColumnFormat())),
                             TextInput::make('label')
                                 ->placeholder(fn (Get $get): ?string => static::fieldOptions($get('../../source'))[$get('field')] ?? null)
                                 ->maxLength(255)
                                 ->live(onBlur: true),
+                            Section::make('Format')
+                                ->collapsible()
+                                ->collapsed()
+                                ->compact()
+                                ->columnSpanFull()
+                                ->columns(3)
+                                ->visible(fn (Get $get): bool => in_array(static::fieldType($get('../../source'), $get('field')), ['number', 'date'], true))
+                                ->schema([
+                                    // Number
+                                    Select::make('format.decimals')
+                                        ->label('Decimals')
+                                        ->options(array_combine(range(0, 6), array_map('strval', range(0, 6))))
+                                        ->placeholder('Automatic')
+                                        ->visible(fn (Get $get): bool => static::fieldType($get('../../source'), $get('field')) === 'number'),
+                                    Toggle::make('format.thousands')
+                                        ->label('Thousands separator')
+                                        ->default(true)
+                                        ->inline(false)
+                                        ->visible(fn (Get $get): bool => static::fieldType($get('../../source'), $get('field')) === 'number'),
+                                    Select::make('format.divide_by')
+                                        ->label('Divide by')
+                                        ->options(array_combine(ValueFormatter::DIVIDE_BY, array_map('strval', ValueFormatter::DIVIDE_BY)))
+                                        ->placeholder('None')
+                                        ->visible(fn (Get $get): bool => static::fieldType($get('../../source'), $get('field')) === 'number'),
+                                    TextInput::make('format.prefix')
+                                        ->label('Prefix')
+                                        ->maxLength(10)
+                                        ->visible(fn (Get $get): bool => static::fieldType($get('../../source'), $get('field')) === 'number'),
+                                    TextInput::make('format.suffix')
+                                        ->label('Suffix')
+                                        ->maxLength(10)
+                                        ->visible(fn (Get $get): bool => static::fieldType($get('../../source'), $get('field')) === 'number'),
+                                    // Date
+                                    Select::make('format.date')
+                                        ->label('Display')
+                                        ->options(ValueFormatter::DATE_PRESETS)
+                                        ->placeholder('Date and time')
+                                        ->live()
+                                        ->visible(fn (Get $get): bool => static::fieldType($get('../../source'), $get('field')) === 'date'),
+                                    TextInput::make('format.custom')
+                                        ->label('Custom format')
+                                        ->maxLength(30)
+                                        ->required()
+                                        ->helperText('PHP date format, e.g. "M j, Y" shows Dec 9, 2026')
+                                        ->visible(fn (Get $get): bool => static::fieldType($get('../../source'), $get('field')) === 'date'
+                                            && $get('format.date') === 'custom'),
+                                ]),
                         ])
                         ->columns(2)
                         ->reorderable()
@@ -338,12 +388,12 @@ class ReportResource extends Resource
      * Repeater items for the given fields, with empty labels.
      *
      * @param  list<string>  $fields
-     * @return array<string, array{field: string, label: null}>
+     * @return array<string, array{field: string, label: null, format: array<string, mixed>}>
      */
     protected static function columnRows(array $fields): array
     {
         return collect($fields)
-            ->mapWithKeys(fn (string $field): array => [(string) Str::uuid() => ['field' => $field, 'label' => null]])
+            ->mapWithKeys(fn (string $field): array => [(string) Str::uuid() => ['field' => $field, 'label' => null, 'format' => static::defaultColumnFormat()]])
             ->all();
     }
 
@@ -355,6 +405,41 @@ class ReportResource extends Resource
     protected static function repeaterFields(?array $columns): array
     {
         return array_values(array_filter(array_column($columns ?? [], 'field')));
+    }
+
+    /**
+     * Form state for a new or changed column's format.
+     *
+     * @return array<string, mixed>
+     */
+    protected static function defaultColumnFormat(): array
+    {
+        return ['thousands' => true];
+    }
+
+    /**
+     * A column's format as stored: only the keys for the field's type, without empty values.
+     *
+     * @return array<string, mixed>
+     */
+    protected static function columnFormat(?string $source, string $field, array $format): array
+    {
+        $format = match (static::fieldType($source, $field)) {
+            'number' => [
+                'decimals' => is_numeric($format['decimals'] ?? null) ? (int) $format['decimals'] : null,
+                'thousands' => array_key_exists('thousands', $format) ? (bool) $format['thousands'] : null,
+                'prefix' => $format['prefix'] ?? null,
+                'suffix' => $format['suffix'] ?? null,
+                'divide_by' => is_numeric($format['divide_by'] ?? null) ? (int) $format['divide_by'] : null,
+            ],
+            'date' => [
+                'date' => $format['date'] ?? null,
+                'custom' => ($format['date'] ?? null) === 'custom' ? ($format['custom'] ?? null) : null,
+            ],
+            default => [],
+        };
+
+        return array_filter($format, fn (mixed $value): bool => $value !== null && $value !== '');
     }
 
     protected static function fieldType(?string $source, ?string $field): ?string
@@ -408,6 +493,7 @@ class ReportResource extends Resource
                     ->map(fn (array $column): array => [
                         'field' => $column['field'],
                         'label' => filled($column['label'] ?? null) ? trim($column['label']) : null,
+                        'format' => static::columnFormat($data['source'] ?? null, $column['field'], $column['format'] ?? []),
                     ])
                     ->values()
                     ->all(),
@@ -451,7 +537,10 @@ class ReportResource extends Resource
         return [
             ...$data,
             'type' => $definition['type'] ?? 'table',
-            'columns' => ReportDefinition::columns($definition),
+            'columns' => array_map(fn (array $column): array => [
+                ...$column,
+                'format' => [...static::defaultColumnFormat(), ...$column['format']],
+            ], ReportDefinition::columns($definition)),
             'totals' => $definition['totals'] ?? [],
             'group_by' => $definition['group_by'] ?? null,
             'dimensions' => $definition['dimensions'] ?? [],

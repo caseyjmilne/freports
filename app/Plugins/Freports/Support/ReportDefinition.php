@@ -13,7 +13,7 @@ class ReportDefinition
      * Table report columns, normalized. Accepts the old shape (field names),
      * the new shape (column objects), or a mix.
      *
-     * @return list<array{field: string, label: ?string}>
+     * @return list<array{field: string, label: ?string, format: array<string, mixed>}>
      */
     public static function columns(array $definition): array
     {
@@ -32,7 +32,11 @@ class ReportDefinition
 
             $label = is_string($column['label'] ?? null) ? trim($column['label']) : '';
 
-            $columns[] = ['field' => $field, 'label' => $label === '' ? null : $label];
+            $columns[] = [
+                'field' => $field,
+                'label' => $label === '' ? null : $label,
+                'format' => is_array($column['format'] ?? null) ? $column['format'] : [],
+            ];
         }
 
         return $columns;
@@ -51,7 +55,7 @@ class ReportDefinition
     /**
      * The column's custom label, or the source field's label.
      *
-     * @param  array{field: string, label: ?string}  $column
+     * @param  array{field: string, label: ?string, format?: array<string, mixed>}  $column
      */
     public static function columnLabel(array $column, array $source): string
     {

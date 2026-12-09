@@ -8,6 +8,7 @@ use App\Plugins\Freports\Query\ReportQueryBuilder;
 use App\Plugins\Freports\Query\SummaryBuilder;
 use App\Plugins\Freports\Resources\ReportResource;
 use App\Plugins\Freports\Support\ReportDefinition;
+use App\Plugins\Freports\Support\ValueFormatter;
 use App\Plugins\Freports\Widgets\ReportChartWidget;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
@@ -72,6 +73,7 @@ class ViewReport extends Page implements HasTable
             fn (array $column): Column => $this->makeColumn(
                 $source['fields'][$column['field']],
                 ReportDefinition::columnLabel($column, $source),
+                $column['format'],
                 in_array($column['field'], $totals, true),
             ),
             ReportDefinition::columns($definition),
@@ -242,7 +244,7 @@ class ViewReport extends Page implements HasTable
             ->collapsible();
     }
 
-    protected function makeColumn(array $field, string $label, bool $withTotal): Column
+    protected function makeColumn(array $field, string $label, array $format, bool $withTotal): Column
     {
         $name = ReportQueryBuilder::alias($field['name']);
 
@@ -254,14 +256,23 @@ class ViewReport extends Page implements HasTable
 
         if ($column instanceof TextColumn) {
             match ($field['type']) {
-                'date' => $column->dateTime(),
-                'number' => $column->numeric(),
+                'date' => $column->formatStateUsing(fn (mixed $state): string => ValueFormatter::display($state, 'date', $format)),
+                'number' => $column
+                    ->formatStateUsing(fn (mixed $state): string => ValueFormatter::display($state, 'number', $format))
+                    ->alignEnd(),
                 default => $column->limit(80),
             };
         }
 
         if ($withTotal && $field['type'] === 'number') {
-            $column->summarize(Sum::make()->label('Total'));
+            $sum = Sum::make()->label('Total');
+
+            // Columns without a format keep the unformatted total, as before
+            if ($format !== []) {
+                $sum->formatStateUsing(fn (mixed $state): string => ValueFormatter::display($state, 'number', $format));
+            }
+
+            $column->summarize($sum);
         }
 
         return $column;

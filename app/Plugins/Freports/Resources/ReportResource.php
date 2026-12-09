@@ -12,6 +12,7 @@ use App\Plugins\Freports\Resources\ReportResource\Pages\EditReport;
 use App\Plugins\Freports\Resources\ReportResource\Pages\ListReports;
 use App\Plugins\Freports\Resources\ReportResource\Pages\ViewReport;
 use App\Plugins\Freports\Sources\SourceDiscovery;
+use App\Plugins\Freports\Support\AutoFormat;
 use App\Plugins\Freports\Support\ColumnStyler;
 use App\Plugins\Freports\Support\ReportDefinition;
 use App\Plugins\Freports\Support\ValueFormatter;
@@ -77,7 +78,7 @@ class ReportResource extends Resource
                         ->live()
                         ->afterStateUpdated(function (Set $set, ?string $state): void {
                             // Only runs when the user changes the source, never when an existing report is loaded
-                            $set('columns', static::columnRows(static::ownColumnFields($state)));
+                            $set('columns', static::columnRows($state, static::ownColumnFields($state)));
                             $set('totals', []);
                             $set('group_by', null);
                             $set('dimensions', []);
@@ -119,7 +120,7 @@ class ReportResource extends Resource
                                 fn (string $field): bool => in_array($field, $data['fields'] ?? [], true) && ! in_array($field, $present, true),
                             ));
 
-                            $schemaSet('columns', [...$columns, ...static::columnRows($new)]);
+                            $schemaSet('columns', [...$columns, ...static::columnRows($schemaGet('source'), $new)]);
                         }),
                 ])->schema([
                     Repeater::make('columns')
@@ -130,7 +131,7 @@ class ReportResource extends Resource
                                 ->required()
                                 ->distinct()
                                 ->live()
-                                ->afterStateUpdated(fn (Set $set) => $set('format', static::defaultColumnFormat())),
+                                ->afterStateUpdated(fn (Set $set, Get $get, ?string $state) => $set('format', static::suggestedColumnFormat($get('../../source'), $state))),
                             TextInput::make('label')
                                 ->placeholder(fn (Get $get): ?string => static::fieldOptions($get('../../source'))[$get('field')] ?? null)
                                 ->maxLength(255)
@@ -458,15 +459,15 @@ class ReportResource extends Resource
     }
 
     /**
-     * Repeater items for the given fields, with empty labels.
+     * Repeater items for the given fields, with empty labels and suggested formats.
      *
      * @param  list<string>  $fields
      * @return array<string, array{field: string, label: null, format: array<string, mixed>}>
      */
-    protected static function columnRows(array $fields): array
+    protected static function columnRows(?string $source, array $fields): array
     {
         return collect($fields)
-            ->mapWithKeys(fn (string $field): array => [(string) Str::uuid() => ['field' => $field, 'label' => null, 'format' => static::defaultColumnFormat()]])
+            ->mapWithKeys(fn (string $field): array => [(string) Str::uuid() => ['field' => $field, 'label' => null, 'format' => static::suggestedColumnFormat($source, $field)]])
             ->all();
     }
 
@@ -481,7 +482,22 @@ class ReportResource extends Resource
     }
 
     /**
-     * Form state for a new or changed column's format.
+     * Form state for a newly added column: the defaults plus any AutoFormat suggestion.
+     *
+     * @return array<string, mixed>
+     */
+    protected static function suggestedColumnFormat(?string $source, ?string $field): array
+    {
+        $definition = static::sources()[$source]['fields'][$field] ?? null;
+
+        return [
+            ...static::defaultColumnFormat(),
+            ...($definition === null ? [] : AutoFormat::suggest($definition)),
+        ];
+    }
+
+    /**
+     * Form defaults for a column's format.
      *
      * @return array<string, mixed>
      */
